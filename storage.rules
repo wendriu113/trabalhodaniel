@@ -1,14 +1,24 @@
 rules_version = '2';
+// Arquivos legados: admin grava; cliente ativo le arquivo individual da propria OS.
+// Usa somente duas leituras Firestore (ordem e perfil), limite das Rules de Storage.
 service firebase.storage {
   match /b/{bucket}/o {
     match /users/{uid}/orders/{orderId}/{attachmentId} {
-      function owner() { return request.auth != null && request.auth.token.get('admin', false) == true; }
-      allow read: if owner();
-      allow create: if owner()
+      function admin() { return request.auth != null && request.auth.token.get('admin', false) == true; }
+      function clientFile() {
+        let order = firestore.get(/databases/(default)/documents/serviceOrders/$(orderId)).data;
+        let profile = firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
+        return order.createdBy == uid && profile.role == 'client' && profile.mustChangePassword == false
+          && request.auth.token.get('auth_time', 0) >= profile.get('credentialsValidAfter', 0)
+          && profile.customerId == order.customerId;
+      }
+      allow get: if admin() || (request.auth != null && clientFile());
+      allow list: if admin();
+      allow create: if admin()
         && request.resource.size > 0 && request.resource.size <= 5 * 1024 * 1024
         && request.resource.contentType.matches('image/(jpeg|png)|application/pdf');
       // Exclusão usada para limpar um upload cujo registro no Firestore falhou.
-      allow delete: if owner();
+      allow delete: if admin();
       allow update: if false;
     }
   }

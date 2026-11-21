@@ -6,6 +6,9 @@ TypeScript, Firebase and existing patterns; do not replace technologies without
 a concrete need. Keep code simple, organized and documented. Run lint, type
 checks and relevant tests before finishing.
 
+Em tarefas relacionadas ao Firebase, sempre procure e use as Firebase agent
+skills apropriadas disponíveis em `.agents/skills`.
+
 Investigate errors before fixing them. Never loosen security to hide an error,
 and never use `allow read, write: if true`. Authorization belongs in Firestore
 rules and trusted backend code. Never put administrative credentials in the app.

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 const backendRequire = createRequire(resolve('functions/package.json'));
@@ -10,44 +10,166 @@ process.env.FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:9099';
 process.env.FIRESTORE_EMULATOR_HOST = '127.0.0.1:8080';
 const backend = initializeApp({ projectId: 'demo-sgo' });
 
-test('administrador cadastra acesso, salva e edita OS; cliente acompanha dois veículos sem dados internos', async ({ page }) => {
+test('cliente se cadastra, oficina vincula acesso e salva OS; portal mostra veículos e anexos sem dados internos', async ({ page }) => {
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
-  await page.route('**/*', route => {
-    const url = new URL(route.request().url());
+  const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB9sAAAAASUVORK5CYII=', 'base64');
+  const invoiceContent = 'BT /F1 12 Tf 20 80 Td (Nota fiscal ficticia) Tj ET';
+  const invoiceObjects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${Buffer.byteLength(invoiceContent)} >>\nstream\n${invoiceContent}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  let invoiceSource = '%PDF-1.4\n';
+  const invoiceOffsets = [0];
+  for (const [index, object] of invoiceObjects.entries()) {
+    invoiceOffsets.push(Buffer.byteLength(invoiceSource));
+    invoiceSource += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  }
+  const invoiceXref = Buffer.byteLength(invoiceSource);
+  invoiceSource += `xref\n0 ${invoiceOffsets.length}\n0000000000 65535 f \n${invoiceOffsets.slice(1).map(offset => `${String(offset).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${invoiceOffsets.length} /Root 1 0 R >>\nstartxref\n${invoiceXref}\n%%EOF\n`;
+  const invoice = Buffer.from(invoiceSource);
+  const imageUrl = 'https://i.ibb.co/e2e/reparo.png';
+  let imageUploads = 0, imageLoads = 0;
+  await page.route('**/*', async route => {
+    const request = route.request(), url = new URL(request.url());
+    if (url.origin === 'https://api.imgbb.com' && url.pathname === '/1/upload') {
+      if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'POST', 'access-control-allow-headers': 'content-type' } });
+      expect(request.method()).toBe('POST');
+      const contentType = request.headers()['content-type'] || '';
+      expect(contentType).toContain('multipart/form-data; boundary=');
+      const uploadBody = request.postDataBuffer();
+      expect(uploadBody).not.toBeNull();
+      // Node's FormData has get(); Expo's ambient React Native type only declares getAll().
+      const form = await new Response(new Uint8Array(uploadBody!), { headers: { 'content-type': contentType } }).formData() as unknown as { get(name: string): string | { size: number } | null };
+      expect(form.get('key')).toBe('e2e-imgbb-key');
+      const image = form.get('image');
+      expect(image).not.toBeNull();
+      expect(typeof image === 'string' ? image.length : image!.size).toBeGreaterThan(0);
+      imageUploads++;
+      return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ success: true, status: 200, data: { url: imageUrl, size: String(photo.length), image: { mime: 'image/png' } } }) });
+    }
+    if (url.href === imageUrl) {
+      imageLoads++;
+      return route.fulfill({ status: 200, contentType: 'image/png', body: photo });
+    }
     return ['127.0.0.1', 'localhost'].includes(url.hostname) || ['data:', 'blob:'].includes(url.protocol) ? route.continue() : route.abort('blockedbyclient');
   });
-  const email = `admin-${Date.now()}@sgo.test`, password = 'Oficina123!';
+  const suffix = Date.now();
+  const clientEmail = `cliente-${suffix}@sgo.test`, clientPassword = 'ClienteSenha123!';
+  const email = `admin-${suffix}@sgo.test`, password = 'Oficina123!';
   const account = await getAuth(backend).createUser({ email, password, displayName: 'Oficina' });
   await getAuth(backend).setCustomUserClaims(account.uid, { admin: true });
   await mkdir('docs/screenshots', { recursive: true });
   await page.goto('/');
-  await expect(page.getByText('Acompanhe seu veículo', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('E-mail', { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(page.getByLabel('Placa do veículo', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('CPF ou senha', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Usar acesso antigo por placa', exact: true })).toHaveCount(0);
   await page.screenshot({ path: 'docs/screenshots/login.png', fullPage: true });
   await page.getByRole('button', { name: 'Entrar', exact: true }).click();
-  await expect(page.getByText('Informe uma placa válida e seu CPF ou senha.')).toBeVisible();
-  await page.getByRole('button', { name: 'Login administrativo' }).click();
-  await page.getByLabel('E-mail', { exact: true }).fill(email);
-  await page.getByLabel('Senha', { exact: true }).fill(password);
+  await expect(page.getByRole('alert')).toContainText(/e-mail.*senha/i);
+  await page.getByRole('button', { name: 'Criar conta', exact: true }).click();
+  await page.getByLabel('E-mail', { exact: true }).filter({ visible: true }).fill(clientEmail);
+  await page.getByLabel('Senha', { exact: true }).filter({ visible: true }).fill(clientPassword);
+  await page.getByLabel('Confirmar senha', { exact: true }).filter({ visible: true }).fill(clientPassword);
+  await page.getByRole('button', { name: 'Cadastrar', exact: true }).click();
+  await expect(page.getByText('Acesso não liberado', { exact: true })).toBeVisible();
+  const clientAccount = await getAuth(backend).getUserByEmail(clientEmail);
+  await expect(page.getByText(clientAccount.uid, { exact: true })).toBeVisible();
+  await expect(page.getByText(clientEmail, { exact: true })).toBeVisible();
+  await expect.poll(async () => (await getFirestore(backend).doc(`accessRequests/${clientAccount.uid}`).get()).exists).toBe(true);
+  expect((await getFirestore(backend).doc(`users/${clientAccount.uid}`).get()).exists).toBe(false);
+  expect((await getAuth(backend).getUser(clientAccount.uid)).customClaims?.admin).not.toBe(true);
+  await page.getByRole('button', { name: 'Sair da conta', exact: true }).click();
+  await page.getByLabel('E-mail', { exact: true }).filter({ visible: true }).fill(email);
+  await page.getByLabel('Senha', { exact: true }).filter({ visible: true }).fill(password);
   await page.getByRole('button', { name: 'Entrar', exact: true }).click();
   await expect(page.getByText('Olá, Oficina.')).toBeVisible();
   await page.getByRole('tab', { name: /Clientes/ }).click();
-  await page.getByLabel('Nome do cliente', { exact: true }).fill('Ana Souza');
-  await page.getByLabel('Telefone com DDD', { exact: true }).fill('51999999999');
-  await page.getByRole('button', { name: 'Salvar cliente', exact: true }).click();
-  await expect(page.getByText('Cliente salvo. Cadastre ou selecione um veículo.')).toBeVisible();
+  await expect(page.getByLabel('Nome do cliente', { exact: true }).filter({ visible: true })).toHaveCount(0);
+  await expect(page.getByLabel('Telefone com DDD', { exact: true }).filter({ visible: true })).toHaveCount(0);
+  const modal = page.getByRole('dialog').filter({ visible: true });
+  await page.getByRole('button', { name: 'Novo cliente', exact: true }).click();
+  await modal.getByLabel('Nome do cliente', { exact: true }).fill('Cadastro cancelado');
+  await modal.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  await expect(modal).not.toBeVisible();
+  expect((await getFirestore(backend).collection('customers').where('name', '==', 'Cadastro cancelado').get()).empty).toBe(true);
+  await page.getByRole('button', { name: 'Novo cliente', exact: true }).click();
+  await modal.getByLabel('Nome do cliente', { exact: true }).fill('Ana Souza');
+  await modal.getByLabel('Telefone com DDD', { exact: true }).fill('51999999999');
+  await modal.getByRole('button', { name: 'Salvar cliente', exact: true }).click();
+  await expect(modal).not.toBeVisible();
+  await expect(page.getByText('Cliente salvo.', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Editar cliente', exact: true }).click();
+  await expect(modal.getByLabel('Nome do cliente', { exact: true })).toHaveValue('Ana Souza');
+  await modal.getByLabel('Telefone com DDD', { exact: true }).fill('51999999998');
+  await modal.getByRole('button', { name: 'Salvar cliente', exact: true }).click();
+  await expect(modal).not.toBeVisible();
+  const savedCustomers = await getFirestore(backend).collection('customers').where('createdBy', '==', account.uid).get();
+  expect(savedCustomers.size).toBe(1);
+  expect(savedCustomers.docs[0]!.data().phone).toBe('51999999998');
+  await page.getByRole('button', { name: 'Adicionar veículo', exact: true }).click();
+  await modal.getByLabel('Placa', { exact: true }).fill('ZZZ9Z99');
+  await modal.getByRole('button', { name: 'Fechar modal', exact: true }).click();
+  await expect(modal).not.toBeVisible();
+  expect((await getFirestore(backend).doc('vehicles/ZZZ9Z99').get()).exists).toBe(false);
   for (const [plate, model] of [['ABC1D23', 'Onix 2020'], ['DEF1234', 'Gol 2018']]) {
-    await page.getByLabel('Placa', { exact: true }).fill(plate!);
-    await page.getByLabel('Modelo do veículo', { exact: true }).fill(model!);
-    await page.getByRole('button', { name: 'Salvar veículo', exact: true }).click();
+    await page.getByRole('button', { name: 'Adicionar veículo', exact: true }).click();
+    await modal.getByLabel('Placa', { exact: true }).fill(plate === 'ABC1D23' ? 'abc-1d23' : plate!);
+    await expect(modal.getByLabel('Placa', { exact: true })).toHaveValue(plate!);
+    await modal.getByLabel('Modelo do veículo', { exact: true }).fill(model!);
+    await modal.getByRole('button', { name: 'Salvar veículo', exact: true }).click();
+    await expect(modal).not.toBeVisible();
     await expect(page.getByText('Veículo salvo.', { exact: true })).toBeVisible();
-    await page.getByLabel('CPF para acesso inicial', { exact: true }).fill('52998224725');
-    await page.getByRole('button', { name: 'Criar acesso do cliente', exact: true }).click();
-    await expect(page.getByText(`Acesso criado para ${plate}. O cliente usará o CPF inicialmente e deverá criar uma nova senha.`)).toBeVisible();
-    await expect(page.getByLabel('CPF para acesso inicial')).toHaveValue('');
   }
-  await page.getByLabel('Modelo do veículo').fill('Gol 2019');
-  await page.getByRole('button', { name: 'Salvar veículo', exact: true }).click();
-  await expect(page.getByText('DEF1234 · Gol 2019', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Editar veículo DEF1234', exact: true }).click();
+  await expect(modal.getByLabel('Placa', { exact: true })).toHaveValue('DEF1234');
+  await expect(modal.getByLabel('Placa', { exact: true })).not.toBeEditable();
+  await modal.getByLabel('Modelo do veículo', { exact: true }).fill('Gol 2019');
+  await modal.getByRole('button', { name: 'Salvar veículo', exact: true }).click();
+  await expect(modal).not.toBeVisible();
+  await expect(page.getByText('Gol 2019', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Vincular acesso', exact: true }).click();
+  const releaseAccess = modal.getByRole('button', { name: 'Liberar acesso', exact: true });
+  await expect(releaseAccess).toBeDisabled();
+  await modal.getByLabel('Buscar conta por e-mail', { exact: true }).fill(clientEmail);
+  await modal.getByRole('button', { name: `Selecionar conta ${clientEmail}`, exact: true }).click();
+  await expect(releaseAccess).toBeEnabled();
+  await modal.getByLabel('Buscar conta por e-mail', { exact: true }).fill('conta-inexistente@sgo.test');
+  await expect(releaseAccess).toBeDisabled();
+  await expect(modal.getByRole('button', { name: `Selecionar conta ${clientEmail}`, exact: true })).toHaveCount(0);
+  await modal.getByLabel('Buscar conta por e-mail', { exact: true }).fill(clientEmail);
+  await modal.getByRole('button', { name: `Selecionar conta ${clientEmail}`, exact: true }).click();
+  await expect(releaseAccess).toBeEnabled();
+  await releaseAccess.click();
+  await expect(modal).not.toBeVisible();
+  await expect(page.getByText('Acesso liberado.', { exact: true })).toBeVisible();
+  await expect.poll(async () => (await getFirestore(backend).doc(`users/${clientAccount.uid}`).get()).data()?.role).toBe('client');
+  await expect(page.getByLabel('UID do cliente', { exact: true })).toHaveCount(0);
+  await page.screenshot({ path: 'docs/screenshots/clientes-detalhe-mobile.png', fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.screenshot({ path: 'docs/screenshots/clientes-detalhe-desktop.png', fullPage: true });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Voltar para clientes', exact: true }).click();
+  const customerRow = page.getByRole('button', { name: 'Abrir cliente Ana Souza', exact: true });
+  await expect(customerRow).toBeVisible();
+  await page.getByLabel('Buscar cliente', { exact: true }).fill('51999999998');
+  await expect(customerRow).toBeVisible();
+  await page.getByLabel('Buscar cliente', { exact: true }).fill('abc1d23');
+  await expect(customerRow).toBeVisible();
+  await page.getByLabel('Buscar cliente', { exact: true }).fill('não existe');
+  await expect(customerRow).toHaveCount(0);
+  await page.getByLabel('Buscar cliente', { exact: true }).fill('Ana Souza');
+  await expect(customerRow).toBeVisible();
+  await page.screenshot({ path: 'docs/screenshots/clientes-lista-mobile.png', fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.screenshot({ path: 'docs/screenshots/clientes-lista-desktop.png', fullPage: true });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await customerRow.click();
   await page.getByRole('tab', { name: /Ordens/ }).click();
   await page.getByRole('button', { name: 'Nova ordem', exact: true }).click();
   await page.getByLabel('Placa', { exact: true }).filter({ visible: true }).fill('abc-1d23');
@@ -75,11 +197,55 @@ test('administrador cadastra acesso, salva e edita OS; cliente acompanha dois ve
   await page.getByRole('button', { name: 'Adicionar anexo', exact: true }).click();
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Selecionar arquivo', exact: true }).click();
-  await (await chooser).setFiles({ name: 'reparo.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB9sAAAAASUVORK5CYII=', 'base64') });
+  await (await chooser).setFiles({ name: 'reparo.png', mimeType: 'image/png', buffer: photo });
   await page.getByLabel('Descrição do anexo').fill('Antes do reparo');
   await page.getByRole('button', { name: 'Salvar anexo', exact: true }).click();
   await expect(page.getByText('Anexo salvo na ordem de serviço.')).toBeVisible();
+  expect(imageUploads).toBe(1);
+  const savedOrders = await getFirestore(backend).collection('serviceOrders').where('createdBy', '==', account.uid).get();
+  expect(savedOrders.size).toBe(1);
+  const savedAttachments = await getFirestore(backend).collection(`users/${account.uid}/orders/${savedOrders.docs[0]!.id}/attachments`).get();
+  expect(savedAttachments.size).toBe(1);
+  const savedAttachment = savedAttachments.docs[0]!.data();
+  expect(savedAttachment.imageUrl).toBe(imageUrl);
+  expect(savedAttachment).not.toHaveProperty('storagePath');
+  expect(savedAttachment).not.toHaveProperty('delete_url');
+  expect(JSON.stringify(savedAttachment)).not.toContain('e2e-imgbb-key');
+  await page.getByRole('button', { name: 'Abrir foto: reparo.png', exact: true }).click();
+  await expect(page.getByRole('img', { name: 'Antes do reparo', exact: true })).toBeVisible();
+  await expect.poll(() => imageLoads).toBeGreaterThan(0);
+  await page.getByRole('dialog').getByRole('button', { name: 'Fechar modal', exact: true }).click();
+  await page.getByRole('button', { name: 'Adicionar anexo', exact: true }).click();
+  await modal.getByRole('button', { name: 'Nota fiscal', exact: true }).click();
+  const invoiceChooser = page.waitForEvent('filechooser');
+  await modal.getByRole('button', { name: 'Selecionar arquivo', exact: true }).click();
+  await (await invoiceChooser).setFiles({ name: 'nota-fiscal.pdf', mimeType: 'application/pdf', buffer: invoice });
+  await modal.getByLabel('Descrição do anexo').fill('Nota fiscal do reparo');
+  await modal.getByRole('button', { name: 'Salvar anexo', exact: true }).click();
+  await expect(modal).not.toBeVisible();
+  await expect(page.getByRole('button', { name: 'Abrir nota: nota-fiscal.pdf', exact: true })).toBeVisible();
+  const allAttachments = await getFirestore(backend).collection(`users/${account.uid}/orders/${savedOrders.docs[0]!.id}/attachments`).get();
+  expect(allAttachments.size).toBe(2);
+  const savedInvoice = allAttachments.docs.find((attachment: any) => attachment.data().kind === 'nota');
+  expect(savedInvoice).toBeDefined();
+  const invoiceMetadata = savedInvoice!.data();
+  expect(invoiceMetadata.documentPath).toBe(`${savedInvoice!.ref.path}/content/file`);
+  expect(invoiceMetadata.contentType).toBe('application/pdf');
+  expect(invoiceMetadata.size).toBe(invoice.length);
+  expect(invoiceMetadata).not.toHaveProperty('imageUrl');
+  expect(invoiceMetadata).not.toHaveProperty('storagePath');
+  const invoicePayload = (await getFirestore(backend).doc(invoiceMetadata.documentPath).get()).data();
+  expect(Buffer.from(invoicePayload.data)).toEqual(invoice);
+  expect(imageUploads).toBe(1);
   await page.screenshot({ path: 'docs/screenshots/ordem.png', fullPage: true });
+  await page.reload();
+  await expect(page.getByText('Olá, Oficina.')).toBeVisible();
+  await page.getByRole('tab', { name: /Ordens/ }).click();
+  await page.getByRole('button', { name: 'Abrir ordem ABC1D23, Ana Souza', exact: true }).click();
+  await page.getByRole('button', { name: 'Abrir foto: reparo.png', exact: true }).click();
+  await expect(page.getByRole('img', { name: 'Antes do reparo', exact: true })).toBeVisible();
+  expect(imageUploads).toBe(1);
+  await page.getByRole('dialog').getByRole('button', { name: 'Fechar modal', exact: true }).click();
   await page.reload();
   await expect(page.getByText('Olá, Oficina.')).toBeVisible();
   await page.getByRole('tab', { name: /Financeiro/ }).click();
@@ -91,16 +257,8 @@ test('administrador cadastra acesso, salva e edita OS; cliente acompanha dois ve
   await page.getByRole('tab', { name: /Conta/ }).click();
   await page.getByRole('button', { name: 'Sair da conta', exact: true }).click();
   await page.getByRole('button', { name: 'Confirmar saída' }).click();
-  await page.getByLabel('Placa do veículo').fill('abc-1d23');
-  await page.getByLabel('CPF ou senha').fill('529.982.247-25');
-  await page.getByRole('button', { name: 'Entrar', exact: true }).click();
-  await expect(page.getByText('Crie sua nova senha')).toBeVisible();
-  await page.getByLabel('Nova senha', { exact: true }).fill('ClienteSenha123!');
-  await page.getByLabel('Confirmar nova senha', { exact: true }).fill('ClienteSenha123!');
-  await page.getByRole('button', { name: 'Salvar nova senha' }).click();
-  await expect(page.getByText('Acompanhe seu veículo', { exact: true })).toBeVisible();
-  await page.getByLabel('Placa do veículo').fill('ABC1D23');
-  await page.getByLabel('CPF ou senha').fill('ClienteSenha123!');
+  await page.getByLabel('E-mail', { exact: true }).filter({ visible: true }).fill(clientEmail);
+  await page.getByLabel('Senha', { exact: true }).filter({ visible: true }).fill(clientPassword);
   await page.getByRole('button', { name: 'Entrar', exact: true }).click();
   await expect(page.getByText('Meus veículos', { exact: true })).toBeVisible();
   await expect(page.getByText('Gol 2019', { exact: true })).toBeVisible();
@@ -109,11 +267,28 @@ test('administrador cadastra acesso, salva e edita OS; cliente acompanha dois ve
   await expect(page.getByText(/SEGREDO-OFICINA/)).toHaveCount(0);
   await expect(page.getByRole('tab')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Editar ordem' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Adicionar anexo', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Salvar anexo', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Abrir foto: reparo.png', exact: true }).click();
+  await expect(page.getByRole('dialog').getByRole('img', { name: 'Antes do reparo', exact: true })).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Fechar modal', exact: true }).click();
+  const invoiceDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Abrir nota: nota-fiscal.pdf', exact: true }).click();
+  const downloadedInvoice = await invoiceDownload;
+  expect(downloadedInvoice.suggestedFilename()).toBe('nota-fiscal.pdf');
+  expect(await downloadedInvoice.failure()).toBeNull();
+  const invoiceDownloadPath = await downloadedInvoice.path();
+  expect(invoiceDownloadPath).not.toBeNull();
+  expect(await readFile(invoiceDownloadPath!)).toEqual(invoice);
+  await page.screenshot({ path: 'docs/screenshots/cliente-anexos.png', fullPage: true });
   await page.goto('/NovaOrdem');
   await expect(page.getByText('Meus veículos', { exact: true })).toBeVisible();
   await expect(page.getByText('Status atual: Em diagnóstico')).toBeVisible();
   await expect(page.getByText('Gol 2019', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Salvar ordem de serviço' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Abrir foto: reparo.png', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Abrir nota: nota-fiscal.pdf', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Adicionar anexo', exact: true })).toHaveCount(0);
   await page.screenshot({ path: 'docs/screenshots/cliente.png', fullPage: true });
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.screenshot({ path: 'docs/screenshots/cliente-desktop.png', fullPage: true });
@@ -121,6 +296,21 @@ test('administrador cadastra acesso, salva e edita OS; cliente acompanha dois ve
   expect(overflow).toBe(false);
   const publicDocs = await getFirestore(backend).collection('serviceOrders').get();
   expect(publicDocs.docs.every((d: any) => !('internalNotes' in d.data()) && !('laborCents' in d.data()) && !('cpf' in d.data()))).toBe(true);
+  const otherEmail = `outro-cliente-${suffix}@sgo.test`, otherPassword = 'OutroCliente123!';
+  const otherClient = await getAuth(backend).createUser({ email: otherEmail, password: otherPassword });
+  const otherCustomerId = `outro-cliente-${suffix}`;
+  await getFirestore(backend).doc(`users/${otherClient.uid}`).set({ role: 'client', customerId: otherCustomerId, mustChangePassword: false, credentialsValidAfter: 0 });
+  await getFirestore(backend).doc(`serviceOrders/outro-atendimento-${suffix}`).set({ ...savedOrders.docs[0]!.data(), customerId: otherCustomerId, vehicleId: 'XYZ9Z99', plate: 'XYZ9Z99', ownerUid: otherClient.uid, publicNotes: 'Atendimento de outro cliente', history: [] });
+  await page.getByRole('button', { name: 'Sair da conta', exact: true }).click();
+  await page.getByLabel('E-mail', { exact: true }).filter({ visible: true }).fill(otherEmail);
+  await page.getByLabel('Senha', { exact: true }).filter({ visible: true }).fill(otherPassword);
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click();
+  await expect(page.getByText('Meus veículos', { exact: true })).toBeVisible();
+  await expect(page.getByText('Atendimento de outro cliente', { exact: true })).toBeVisible();
+  await expect(page.getByText('Nenhum anexo nesta ordem.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Abrir foto: reparo.png', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Abrir nota: nota-fiscal.pdf', exact: true })).toHaveCount(0);
+  await expect(page.getByText('Antes do reparo', { exact: true })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -129,12 +319,63 @@ test('conta sem claim administrativa não abre painel mesmo com role admin no pe
   const account = await getAuth(backend).createUser({ email, password });
   await getFirestore(backend).doc(`users/${account.uid}`).set({ role: 'admin' });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Login administrativo' }).click();
-  await page.getByLabel('E-mail', { exact: true }).fill(email);
-  await page.getByLabel('Senha', { exact: true }).fill(password);
+  await page.getByLabel('E-mail', { exact: true }).filter({ visible: true }).fill(email);
+  await page.getByLabel('Senha', { exact: true }).filter({ visible: true }).fill(password);
   await page.getByRole('button', { name: 'Entrar', exact: true }).click();
   await expect(page.getByText('Acesso não liberado', { exact: true })).toBeVisible();
   await page.goto('/NovaOrdem');
   await expect(page.getByText('Acesso não liberado', { exact: true })).toBeVisible();
   await expect(page.getByRole('tab')).toHaveCount(0);
+});
+
+test('falha ao salvar cliente identifica o Firestore e o caminho sem expor detalhes sensíveis', async ({ page }) => {
+  const secrets = ['SEGREDO-DETALHES-SENHA', 'CPF-DETALHES-52998224725', 'SEGREDO-DETALHES-TOKEN'];
+  let interceptedCalls = 0;
+  await page.route('**/*', async route => {
+    const request = route.request(), url = new URL(request.url());
+    if (request.method() === 'POST' && url.hostname === '127.0.0.1' && url.port === '8080' && url.pathname.endsWith('/documents:commit')) {
+      interceptedCalls++;
+      return route.fulfill({
+        status: 403,
+        contentType: 'application/json',
+        headers: { 'access-control-allow-origin': request.headers().origin || 'http://127.0.0.1:4173', 'access-control-allow-credentials': 'true' },
+        body: JSON.stringify({ error: { code: 403, status: 'PERMISSION_DENIED', message: 'Missing or insufficient permissions.', details: [{ password: secrets[0], cpf: secrets[1], token: secrets[2] }] } }),
+      });
+    }
+    return ['127.0.0.1', 'localhost'].includes(url.hostname) || ['data:', 'blob:'].includes(url.protocol) ? route.continue() : route.abort('blockedbyclient');
+  });
+  const suffix = Date.now(), email = `diagnostic-admin-${suffix}@sgo.test`, password = 'Diagnostico123!';
+  const account = await getAuth(backend).createUser({ email, password, displayName: 'Diagnóstico' });
+  await getAuth(backend).setCustomUserClaims(account.uid, { admin: true });
+  await page.goto('/');
+  await page.getByLabel('E-mail', { exact: true }).filter({ visible: true }).fill(email);
+  await page.getByLabel('Senha', { exact: true }).filter({ visible: true }).fill(password);
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click();
+  await expect(page.getByText('Olá, Diagnóstico.')).toBeVisible();
+  await page.getByRole('tab', { name: /Clientes/ }).click();
+  const customerName = `Cliente diagnóstico ${suffix}`;
+  await page.getByRole('button', { name: 'Novo cliente', exact: true }).click();
+  const modal = page.getByRole('dialog').filter({ visible: true });
+  await modal.getByLabel('Nome do cliente', { exact: true }).fill(customerName);
+  await modal.getByLabel('Telefone com DDD', { exact: true }).fill('51999999999');
+  await modal.getByRole('button', { name: 'Salvar cliente', exact: true }).click();
+  const alert = modal.getByRole('alert').filter({ hasText: 'Falha ao salvar cliente.' });
+  await expect(alert).toBeVisible();
+  for (const detail of [
+    'Serviço: Firestore',
+    'Código: permission-denied',
+    'Projeto: demo-sgo',
+    'Caminho: customers/',
+  ]) await expect(alert).toContainText(detail);
+  await expect(alert).toContainText(/Retorno: .*Missing or insufficient permissions/i);
+  for (const secret of secrets) await expect(alert).not.toContainText(secret);
+  await expect(alert).not.toContainText('details');
+  await expect(alert).not.toContainText('404');
+  await expect(alert).not.toContainText('Blaze');
+  await expect(alert).not.toContainText('functions/');
+  expect(interceptedCalls).toBe(1);
+  const savedCustomers = await getFirestore(backend).collection('customers').where('name', '==', customerName).get();
+  expect(savedCustomers.empty).toBe(true);
+  await mkdir('.cache/webapp-diagnostics', { recursive: true });
+  await page.screenshot({ path: '.cache/webapp-diagnostics/error-saving-customer.png', fullPage: true });
 });

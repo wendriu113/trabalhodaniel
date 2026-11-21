@@ -5,6 +5,7 @@ export const LEGACY_STAGES = ['Recebido', 'Chapeamento', 'Preparação', 'Pintur
 export const stagesFor = (status: Stage): readonly Stage[] => (LEGACY_STAGES as readonly string[]).includes(status) && status !== 'Entregue' ? LEGACY_STAGES : STAGES;
 export type Stage = typeof STAGES[number] | 'Recebido' | 'Chapeamento' | 'Preparação' | 'Pintura' | 'Acabamento';
 export type Customer = { id: string; name: string; phone: string; ownerUid: string };
+export type ClientAccessRequest = { id: string; email: string; linkedCustomerId?: string };
 export type Vehicle = { id: string; plate: string; model: string; customerId: string; userId: string };
 export type UserProfile = { role: 'client' | 'admin'; customerId?: string; mustChangePassword?: boolean };
 export type RepairEvent = { stage: Stage; note: string; occurredAt: Timestamp };
@@ -46,9 +47,12 @@ export type Attachment = {
   kind: 'foto' | 'nota';
   name: string;
   caption: string;
-  storagePath: string;
   contentType: string;
   size: number;
   occurredAt: Timestamp;
   createdAt: Timestamp;
-};
+} & (
+  { storagePath: string; imageUrl?: never; documentPath?: never }
+  | { imageUrl: string; storagePath?: never; documentPath?: never }
+  | { documentPath: string; storagePath?: never; imageUrl?: never }
+);

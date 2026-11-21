@@ -5,7 +5,7 @@ import { resolve, extname, sep } from 'node:path';
 
 const root = resolve('.cache/e2e-dist');
 const build = spawn(process.execPath, ['node_modules/expo/bin/cli', 'export', '--clear', '--platform', 'web', '--output-dir', root], {
-  stdio: 'inherit', env: { ...process.env, EXPO_NO_DOTENV: '1', EXPO_OFFLINE: '1', EXPO_PUBLIC_USE_EMULATORS: 'true', EXPO_PUBLIC_EMULATOR_HOST: '127.0.0.1' }, windowsHide: true,
+  stdio: 'inherit', env: { ...process.env, EXPO_NO_DOTENV: '1', EXPO_OFFLINE: '1', EXPO_PUBLIC_USE_EMULATORS: 'true', EXPO_PUBLIC_EMULATOR_HOST: '127.0.0.1', EXPO_PUBLIC_IMGBB_API_KEY: 'e2e-imgbb-key' }, windowsHide: true,
 });
 const code = await new Promise(resolve => build.once('exit', resolve));
 if (code !== 0) process.exit(code || 1);

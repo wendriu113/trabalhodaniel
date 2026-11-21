@@ -26,7 +26,7 @@ export function Notice({ text, success = false }: { text?: string; success?: boo
   if (!text) return null;
   return <View accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.notice, { backgroundColor: success ? colors.greenLight : colors.redLight }]}>
     <Icon name={success ? 'checkmark-circle-outline' : 'alert-circle-outline'} color={success ? colors.green : colors.red} size={20} />
-    <Text style={{ flex: 1, fontSize: 14, lineHeight: 21, color: success ? colors.green : colors.red }}>{text}</Text>
+    <Text selectable style={{ flex: 1, fontSize: 14, lineHeight: 21, color: success ? colors.green : colors.red }}>{text}</Text>
   </View>;
 }
 export function Screen({ children, style }: PropsWithChildren<{ style?: StyleProp<ViewStyle> }>) {

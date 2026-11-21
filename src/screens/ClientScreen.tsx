@@ -3,31 +3,38 @@ import { Text, View } from 'react-native';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { useAuth } from '../contexts/AuthContext';
 import { firebase } from '../config/firebase';
-import { Button, EmptyState, Field, Icon, Loading, Notice, PageHeading, Screen } from '../components/ui';
+import { Button, EmptyState, Icon, Loading, Notice, PageHeading, Screen } from '../components/ui';
 import { shared, colors } from '../theme';
 import { stagesFor, type ServiceOrder, type Vehicle } from '../types';
 import { dateLabel } from '../utils/domain';
 import { errorMessage } from '../utils/errors';
-import { changeInitialPassword } from '../services/customers';
+import { requestClientAccess } from '../services/customers';
+import { Attachments } from '../components/Attachments';
 
 export function NoAccessScreen() {
-  const { logout, error } = useAuth();
+  const { user, logout, error } = useAuth();
   const [failure, setFailure] = useState('');
-  return <Screen><PageHeading title="Acesso não liberado" subtitle="Solicite ao responsável da oficina a associação da sua conta. Criar uma conta no Firebase não concede acesso administrativo." /><Notice text={failure || error} /><Button title="Sair da conta" onPress={() => { logout().catch(e => setFailure(errorMessage(e))); }} /></Screen>;
+  const [pending, setPending] = useState(true), [requested, setRequested] = useState(false), [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setPending(true); setFailure(''); setRequested(false);
+    requestClientAccess().then(() => { if (active) setRequested(true); }).catch(e => { if (active) setFailure(errorMessage(e)); }).finally(() => { if (active) setPending(false); });
+    return () => { active = false; };
+  }, [user?.uid, attempt]);
+  return <Screen style={{ maxWidth: 640 }}>
+    <PageHeading title="Acesso não liberado" subtitle="Apresente os dados abaixo ao responsável da oficina. Após verificar sua identidade, ele poderá vincular sua conta ao cadastro de cliente." />
+    <View style={shared.card}><Text style={shared.label}>E-mail da conta:</Text><Text selectable style={shared.body}>{user?.email || 'Não informado'}</Text><Text style={shared.label}>UID da conta:</Text><Text selectable style={shared.body}>{user?.uid}</Text></View>
+    <Notice text={failure || error} />
+    {requested && <Notice success text="Solicitação registrada. O acesso será liberado aqui quando a oficina concluir o vínculo." />}
+    <Button title="Tentar novamente" variant="secondary" busy={pending} onPress={() => setAttempt(value => value + 1)} />
+    <Button title="Sair da conta" onPress={() => { logout().catch(e => setFailure(errorMessage(e))); }} />
+  </Screen>;
 }
 export function InitialPasswordScreen() {
   const { logout } = useAuth();
-  const [password, setPassword] = useState(''), [confirmation, setConfirmation] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
-  async function submit() {
-    if (password !== confirmation) { setError('As senhas não coincidem.'); return; }
-    setBusy(true); setError('');
-    try { await changeInitialPassword(password); setPassword(''); setConfirmation(''); await logout(); }
-    catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
-  }
-  return <Screen style={{ maxWidth: 520 }}><PageHeading title="Crie sua nova senha" subtitle="Proteja seu acesso antes de acompanhar os veículos. Após salvar, entre novamente com a placa e a nova senha." />
-    <Field label="Nova senha" hint="De 12 a 128 caracteres, com letras e números." value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" maxLength={128} editable={!busy} />
-    <Field label="Confirmar nova senha" value={confirmation} onChangeText={setConfirmation} secureTextEntry autoCapitalize="none" maxLength={128} editable={!busy} />
-    <Notice text={error} /><Button title="Salvar nova senha" busy={busy} onPress={submit} /><Button title="Sair da conta" variant="secondary" disabled={busy} onPress={() => { logout().catch(e => setError(errorMessage(e))); }} />
+  const [error, setError] = useState('');
+  return <Screen style={{ maxWidth: 520 }}><PageHeading title="Acesso antigo precisa de revisão" subtitle="Esta conta ainda usa uma credencial inicial. Para usar uma conta com e-mail e senha pessoal, a oficina precisa verificar sua identidade e revisar o vínculo antigo em ambiente administrativo. Essa troca não é automática no aplicativo." />
+    <Notice text={error} /><Button title="Sair da conta" onPress={() => { logout().catch(e => setError(errorMessage(e))); }} />
   </Screen>;
 }
 export function ClientScreen() {
@@ -64,6 +71,7 @@ export function ClientScreen() {
         {!!order.publicNotes && <><Text style={shared.label}>Observações da oficina</Text><Text style={shared.body}>{order.publicNotes}</Text></>}
         <Text style={shared.label}>Histórico de atualizações</Text>
         {order.history.length ? order.history.map((event, index) => <Text key={index} style={shared.muted}>{dateLabel(event.occurredAt.toDate())} · {event.stage}{'\n'}{event.note}</Text>) : <Text style={shared.muted}>Veículo recebido pela oficina.</Text>}
+        <Attachments orderId={order.id} ownerUid={order.createdBy} />
       </View>)}
     </>}
   </Screen>;

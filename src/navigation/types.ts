@@ -1,5 +1,6 @@
 export type RootStackParams = {
   Login: undefined;
+  Cadastro: undefined;
   Cliente: undefined;
   SenhaInicial: undefined;
   SemAcesso: undefined;

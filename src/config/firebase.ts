@@ -3,7 +3,6 @@ import { connectAuthEmulator } from 'firebase/auth';
 import { connectFirestoreEmulator, getFirestore } from 'firebase/firestore';
 import { connectStorageEmulator, getStorage } from 'firebase/storage';
 import { createAuth } from './auth';
-import { getFunctions, connectFunctionsEmulator } from 'firebase/functions';
 
 export const useEmulators = process.env.EXPO_PUBLIC_USE_EMULATORS === 'true';
 const config = useEmulators ? {
@@ -30,18 +29,16 @@ function initializeServices() {
   const auth = createAuth(app);
   const db = getFirestore(app);
   const storage = getStorage(app);
-  const functions = getFunctions(app, 'southamerica-east1');
   if (useEmulators) {
     const host = process.env.EXPO_PUBLIC_EMULATOR_HOST || '127.0.0.1';
     if (!emulatorRegistry.__sgoEmulatorsConnected) {
       connectAuthEmulator(auth, `http://${host}:9099`, { disableWarnings: true });
       connectFirestoreEmulator(db, host, 8080);
       connectStorageEmulator(storage, host, 9199);
-      connectFunctionsEmulator(functions, host, 5001);
       emulatorRegistry.__sgoEmulatorsConnected = true;
     }
   }
-  return { auth, db, storage, functions };
+  return { auth, db, storage };
 }
 const services = firebaseReady ? initializeServices() : null;
 export function firebase() {

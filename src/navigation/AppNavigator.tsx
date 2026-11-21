@@ -7,6 +7,7 @@ import { DataProvider } from '../contexts/DataContext';
 import { colors } from '../theme';
 import { Icon, Loading, Screen } from '../components/ui';
 import { LoginScreen } from '../screens/LoginScreen';
+import { RegisterScreen } from '../screens/RegisterScreen';
 import { ClientScreen, InitialPasswordScreen, NoAccessScreen } from '../screens/ClientScreen';
 import { HomeScreen } from '../screens/HomeScreen';
 import { OrdersScreen } from '../screens/OrdersScreen';
@@ -45,11 +46,12 @@ export function AppNavigator() {
         <Stack.Screen name="NovaOrdem" component={OrderFormScreen} options={{ title: 'Nova ordem' }} />
         <Stack.Screen name="Detalhes" component={OrderDetailScreen} options={{ title: 'Ordem de serviço' }} />
         <Stack.Screen name="NovoLancamento" component={MovementFormScreen} options={{ title: 'Novo lançamento' }} />
-      </> : user ? profile?.role === 'client' && profile.customerId ? profile.mustChangePassword ?
+      </> : user ? profile?.role === 'client' && profile.customerId ? profile.mustChangePassword !== false ?
         <Stack.Screen name="SenhaInicial" component={InitialPasswordScreen} options={{ headerShown: false }} /> :
         <Stack.Screen name="Cliente" component={ClientScreen} options={{ headerShown: false }} /> :
         <Stack.Screen name="SemAcesso" component={NoAccessScreen} options={{ headerShown: false }} /> : <>
         <Stack.Screen name="Login" component={LoginScreen} options={{ headerShown: false }} />
+        <Stack.Screen name="Cadastro" component={RegisterScreen} options={{ title: 'Criar conta' }} />
       </>}
     </Stack.Navigator>
   </NavigationContainer></DataProvider>;
