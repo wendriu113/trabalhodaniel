@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react';
-import { Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { useAuth } from '../contexts/AuthContext';
 import { firebase } from '../config/firebase';
 import { Button, EmptyState, Icon, Loading, Notice, PageHeading, Screen } from '../components/ui';
 import { shared, colors } from '../theme';
-import { stagesFor, type ServiceOrder, type Vehicle } from '../types';
-import { dateLabel } from '../utils/domain';
+import { type ServiceOrder, type Vehicle } from '../types';
+import { clientStage, dateLabel, money } from '../utils/domain';
 import { errorMessage } from '../utils/errors';
 import { requestClientAccess } from '../services/customers';
 import { Attachments } from '../components/Attachments';
+import { StatusBadge } from '../components/OrderCard';
 
 export function NoAccessScreen() {
   const { user, logout, error } = useAuth();
@@ -41,6 +42,7 @@ export function ClientScreen() {
   const { profile, logout } = useAuth();
   const [orders, setOrders] = useState<ServiceOrder[]>([]), [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [error, setError] = useState(''), [pending, setPending] = useState(2), [attempt, setAttempt] = useState(0);
+  const [openOrderId, setOpenOrderId] = useState<string | null>(null);
   useEffect(() => {
     setOrders([]); setVehicles([]); setPending(2); setError('');
     if (!profile?.customerId) { setPending(0); return; }
@@ -60,19 +62,25 @@ export function ClientScreen() {
     {pending > 0 ? <Loading /> : !error && <>
       {vehicles.map(v => <View key={v.id} style={shared.card}><Text style={shared.heading}>{v.plate}</Text><Text style={shared.body}>{v.model}</Text></View>)}
       {!orders.length && <EmptyState title="Nenhum serviço em andamento" description="As ordens dos seus veículos aparecerão aqui quando a oficina iniciar um atendimento." />}
-      {[...orders].sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis()).map(order => <View key={order.id} style={shared.card}>
-        <Text style={shared.heading}>{order.plate} · {order.vehicle}</Text><Text selectable style={shared.muted}>OS #{order.id}</Text>
-        <Text style={shared.body}>Status atual: {order.status}</Text>
-        <Text style={shared.muted}>Entrada: {dateLabel(order.entryDate.toDate())}{'\n'}Previsão: {order.deliveryDate ? dateLabel(order.deliveryDate.toDate()) : 'Ainda não informada'}</Text>
-        {stagesFor(order.status).map(stage => {
-          const completed = order.history.some(event => event.stage === stage) || stage === 'Veículo recebido' || stage === 'Recebido';
-          return <View key={stage} style={shared.row}><Icon name={completed ? 'checkmark-circle' : 'ellipse-outline'} color={completed ? colors.green : colors.muted} size={20} /><Text style={stage === order.status ? shared.label : shared.muted}>{stage}{stage === order.status ? ' · atual' : ''}</Text></View>;
-        })}
+      {[...orders].sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis()).map(order => {
+        const open = openOrderId === order.id, visibleStatus = clientStage(order.status);
+        return <View key={order.id} style={[shared.card, { borderLeftWidth: 4, borderLeftColor: order.status === 'Entregue' ? colors.green : colors.blue }]}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`${open ? 'Fechar' : 'Abrir'} ordem ${order.plate}`} accessibilityState={{ expanded: open }} onPress={() => setOpenOrderId(open ? null : order.id)} style={({ pressed }) => ({ gap: 14, opacity: pressed ? 0.7 : 1 })}>
+          <View style={shared.between}><Text selectable style={shared.muted}>OS #{order.id.slice(-6).toUpperCase()}</Text><StatusBadge status={visibleStatus} /></View>
+          <View style={shared.between}><View style={{ flex: 1, gap: 4 }}><Text style={shared.heading}>{order.vehicle}</Text><Text style={shared.muted}>{order.plate}</Text></View><Icon name={open ? 'chevron-up' : 'chevron-forward'} size={20} /></View>
+          <View style={[shared.between, { borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 12 }]}><Text style={shared.muted}>{order.deliveryDate ? `Entrega · ${dateLabel(order.deliveryDate.toDate())}` : 'Sem previsão de entrega'}</Text></View>
+        </Pressable>
+        {open && <View style={{ gap: 14, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 14 }}>
+        <Text style={shared.muted}>Entrada: {dateLabel(order.entryDate.toDate())}</Text>
+        <View style={{ backgroundColor: colors.pale, padding: 14, borderRadius: 10, gap: 5 }}><Text style={shared.label}>Etapa atual</Text><Text style={shared.body}>{visibleStatus}</Text></View>
+        <View style={{ gap: 8 }}><View style={shared.between}><Text style={shared.muted}>Valor do serviço</Text><Text style={shared.label}>{money(order.totalCents || 0)}</Text></View><View style={shared.between}><Text style={shared.muted}>Valor pago</Text><Text style={shared.body}>{money(order.paidCents || 0)}</Text></View><View style={shared.between}><Text style={shared.label}>Saldo restante</Text><Text style={shared.heading}>{money(Math.max(0, (order.totalCents || 0) - (order.paidCents || 0)))}</Text></View></View>
         {!!order.publicNotes && <><Text style={shared.label}>Observações da oficina</Text><Text style={shared.body}>{order.publicNotes}</Text></>}
         <Text style={shared.label}>Histórico de atualizações</Text>
-        {order.history.length ? order.history.map((event, index) => <Text key={index} style={shared.muted}>{dateLabel(event.occurredAt.toDate())} · {event.stage}{'\n'}{event.note}</Text>) : <Text style={shared.muted}>Veículo recebido pela oficina.</Text>}
+        {order.history.length ? order.history.map((event, index) => <Text key={index} style={shared.muted}>{dateLabel(event.occurredAt.toDate())} · {clientStage(event.stage)}{'\n'}{event.note}</Text>) : <Text style={shared.muted}>Veículo recebido pela oficina.</Text>}
         <Attachments orderId={order.id} ownerUid={order.createdBy} />
-      </View>)}
+        </View>}
+      </View>;
+      })}
     </>}
   </Screen>;
 }

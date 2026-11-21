@@ -6,7 +6,7 @@ import { collection, collectionGroup, doc, getDoc, getDocs, query, where, orderB
 import { deleteObject, getBytes, listAll, ref, updateMetadata, uploadBytes } from 'firebase/storage';
 let env: RulesTestEnvironment;
 const date = Timestamp.fromDate(new Date(2026, 8, 19, 12));
-const publicOrder = () => ({ customerId: 'c1', vehicleId: 'ABC1D23', ownerUid: 'alice', createdBy: 'admin', vehicle: 'Onix', plate: 'ABC1D23', entryDate: date, deliveryDate: date, status: 'Veículo recebido', publicNotes: '', history: [], createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+const publicOrder = () => ({ customerId: 'c1', vehicleId: 'ABC1D23', ownerUid: 'alice', createdBy: 'admin', vehicle: 'Onix', plate: 'ABC1D23', entryDate: date, deliveryDate: date, status: 'Veículo recebido', publicNotes: '', history: [], totalCents: 40000, paidCents: 0, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
 const internal = { customerName: 'Ana Souza', phone: '51999999999', description: 'Reparar pintura', laborCents: 30000, partsCents: 10000, internalNotes: 'Custo interno confidencial' };
 const admin = () => env.authenticatedContext('admin', { admin: true }).firestore();
 const customer = () => ({ name: 'Cliente novo', phone: '51999999999', ownerUid: '', createdBy: 'admin', createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
@@ -137,6 +137,12 @@ test('financeiro e documentos legados não ficam disponíveis a clientes', async
   await assertSucceeds(setDoc(ref, movement));
   await assertFails(setDoc(ref, { ...movement, amountCents: -1 }));
   await assertFails(getDoc(doc(env.authenticatedContext('alice').firestore(), 'users/admin/movements/m1')));
+  await setDoc(doc(db, 'serviceOrders/os1'), publicOrder());
+  const payment = writeBatch(db);
+  payment.update(doc(db, 'serviceOrders/os1'), { paidCents: 20000, updatedAt: serverTimestamp() });
+  payment.set(doc(db, 'users/admin/movements/payment'), { ...movement, orderId: 'os1' });
+  await assertSucceeds(payment.commit());
+  await assertFails(updateDoc(doc(db, 'serviceOrders/os1'), { paidCents: 50000, updatedAt: serverTimestamp() }));
   await env.withSecurityRulesDisabled(context => setDoc(doc(context.firestore(), 'users/alice/orders/legacy'), internal));
   await assertSucceeds(getDoc(doc(db, 'users/alice/orders/legacy')));
   await assertFails(getDoc(doc(env.authenticatedContext('alice').firestore(), 'users/alice/orders/legacy')));

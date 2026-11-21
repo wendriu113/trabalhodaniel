@@ -13,8 +13,10 @@
     "test": "tsx --test tests/domain.test.ts tests/imgbb.test.ts tests/errors.test.ts",
     "test:rules": "npx -y firebase-tools@latest emulators:exec --project demo-sgo --only firestore,storage \"tsx --test tests/rules.test.ts\"",
     "test:e2e": "playwright test",
-    "emulators": "npx -y firebase-tools@latest emulators:start --project demo-sgo --only auth,firestore,storage",
-    "test:backend": "npx -y firebase-tools@latest emulators:exec --project demo-sgo --only auth,firestore \"tsx --test tests/backend.test.ts tests/migration.test.ts\"",
+    "emulators": "node scripts/start-emulators.mjs",
+    "seed:admin": "node scripts/seed-admin.mjs",
+    "test:admin": "tsx --test tests/admin-login.test.ts",
+    "test:backend": "npx -y firebase-tools@latest emulators:exec --project demo-sgo --only auth,firestore,functions \"tsx --test tests/backend.test.ts tests/migration.test.ts\"",
     "export:web": "expo export --platform web"
   },
   "dependencies": {

@@ -189,7 +189,7 @@ test('cliente se cadastra, oficina vincula acesso e salva OS; portal mostra veí
   await page.getByRole('button', { name: 'Salvar ordem de serviço' }).click();
   await expect(page.getByText('Prazo confirmado pela oficina.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Atualizar andamento', exact: true }).click();
-  await page.getByRole('button', { name: 'Em diagnóstico', exact: true }).click();
+  await page.getByRole('button', { name: 'Em manutenção', exact: true }).click();
   await page.getByLabel('O que foi realizado?', { exact: true }).fill('Peça desmontada para avaliação.');
   await page.getByLabel('Data da atualização', { exact: true }).fill('2026-09-19');
   await page.getByRole('button', { name: 'Confirmar etapa' }).click();
@@ -262,8 +262,14 @@ test('cliente se cadastra, oficina vincula acesso e salva OS; portal mostra veí
   await page.getByRole('button', { name: 'Entrar', exact: true }).click();
   await expect(page.getByText('Meus veículos', { exact: true })).toBeVisible();
   await expect(page.getByText('Gol 2019', { exact: true })).toBeVisible();
-  await expect(page.getByText('Status atual: Em diagnóstico')).toBeVisible();
+  await page.getByRole('button', { name: 'Abrir ordem ABC1D23', exact: true }).click();
+  await expect(page.getByText('Em manutenção', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(/1\.550,50/).first()).toBeVisible();
+  await expect(page.getByText(/1\.050,50/).first()).toBeVisible();
   await expect(page.getByText(/Peça desmontada/).first()).toBeVisible();
+  await expect(page.getByText('Antes do reparo', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Abrir foto: reparo.png', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Adicionar anexo', exact: true })).toHaveCount(0);
   await expect(page.getByText(/SEGREDO-OFICINA/)).toHaveCount(0);
   await expect(page.getByRole('tab')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Editar ordem' })).toHaveCount(0);
@@ -283,7 +289,7 @@ test('cliente se cadastra, oficina vincula acesso e salva OS; portal mostra veí
   await page.screenshot({ path: 'docs/screenshots/cliente-anexos.png', fullPage: true });
   await page.goto('/NovaOrdem');
   await expect(page.getByText('Meus veículos', { exact: true })).toBeVisible();
-  await expect(page.getByText('Status atual: Em diagnóstico')).toBeVisible();
+  await expect(page.getByText('Em manutenção', { exact: true }).first()).toBeVisible();
   await expect(page.getByText('Gol 2019', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Salvar ordem de serviço' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Abrir foto: reparo.png', exact: true })).toBeVisible();
