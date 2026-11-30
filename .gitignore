@@ -3,11 +3,13 @@ node_modules/
 dist/
 dist-native/
 .env
-.env.local
+.env.*
+!.env.example
 *-debug.log
 *-debug.*.log
 firebase-export-*/
 .firebase-data/
+.firebase/
 test-results/
 .cache/
 *.tsbuildinfo
@@ -15,6 +17,7 @@ test-results/
 .codex/
 graphify-out/
 playwright-report/
+coverage/
+/artifacts/
+/functions.zip
 docs/screenshots/
-.github/
-firestore-debug.log
