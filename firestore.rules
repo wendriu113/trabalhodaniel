@@ -2,24 +2,64 @@ rules_version = '2';
 // Customers privados: name/phone, ownerUid inicialmente vazio, createdBy/createdAt imutaveis.
 // Vehicles privados: plate/model/customerId, ownerUid/userId e autoria; provisioningUid legado imutavel.
 // customerVehicles: somente plate/model/customerId, mantidos atomicamente com vehicles.
-// accessRequests/{uid}: email do token e createdAt; admin acrescenta linkedCustomerId uma unica vez.
-// users/{uid}: novos perfis client vinculados atomicamente; perfis existentes nunca sao reescritos pelo app.
+// accessRequests/{uid}: email/createdAt imutaveis; admin vincula ou transfere apos exclusao ou remocao do acesso.
+// users/{uid}: customerDeletedAt suspende cliente excluido; accessRevokedAt/accessRevokedBy removem um acesso.
+// Varios perfis podem acessar o mesmo cliente; ownerUid conserva a primeira conta como referencia historica.
 // Anexos imutaveis: admin grava; cliente ativo le apenas os da propria OS no namespace createdBy.
 // storagePath legado, imageUrl ImgBB para fotos ou documentPath para notas privadas; apenas um endereco.
 // attachments/{id}/content/file: somente data (bytes), imutavel e criado atomicamente com os metadados.
+// Exclusao logica de clientes/OS: deletedAt/deletedBy/updatedAt; todos os campos anteriores preservados.
+// Somente admin marca exclusao; restauracao exige ambiente confiavel, sem apagar financeiro ou anexos.
 service cloud.firestore {
   match /databases/{database}/documents {
     function admin() { return request.auth != null && request.auth.token.get('admin', false) == true; }
+    function active(d) { return !d.keys().hasAny(['deletedAt']); }
+    function activeCustomerAfter(id) {
+      return existsAfter(/databases/$(database)/documents/customers/$(id))
+        && active(getAfter(/databases/$(database)/documents/customers/$(id)).data);
+    }
+    function activeOrderAfter(id) {
+      return existsAfter(/databases/$(database)/documents/serviceOrders/$(id))
+        && active(getAfter(/databases/$(database)/documents/serviceOrders/$(id)).data)
+        && activeCustomerAfter(getAfter(/databases/$(database)/documents/serviceOrders/$(id)).data.customerId);
+    }
+    function validDeletion() {
+      return active(resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deletedAt','deletedBy','updatedAt'])
+        && request.resource.data.deletedAt == request.time && request.resource.data.deletedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
+    }
+    function customerAccessSuspendedAfter(id) {
+      let uid = resource.data.get('ownerUid', '');
+      return !(uid is string) || uid == ''
+        || !exists(/databases/$(database)/documents/users/$(uid))
+        || get(/databases/$(database)/documents/users/$(uid)).data.get('role', '') != 'client'
+        || get(/databases/$(database)/documents/users/$(uid)).data.get('customerId', '') != id
+        || getAfter(/databases/$(database)/documents/users/$(uid)).data.get('customerDeletedAt', null) == request.time;
+    }
+    function activeAttachmentOrderAfter(uid, orderId) {
+      return existsAfter(/databases/$(database)/documents/serviceOrders/$(orderId))
+        ? activeOrderAfter(orderId)
+        : existsAfter(/databases/$(database)/documents/users/$(uid)/orders/$(orderId))
+          && active(getAfter(/databases/$(database)/documents/users/$(uid)/orders/$(orderId)).data)
+          && (!getAfter(/databases/$(database)/documents/users/$(uid)/orders/$(orderId)).data.keys().hasAny(['customerId'])
+            || activeCustomerAfter(getAfter(/databases/$(database)/documents/users/$(uid)/orders/$(orderId)).data.customerId));
+    }
     function clientOf(customerId) {
       return request.auth != null
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'client'
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.mustChangePassword == false
+        && !get(/databases/$(database)/documents/users/$(request.auth.uid)).data.keys().hasAny(['customerDeletedAt'])
+        && !get(/databases/$(database)/documents/users/$(request.auth.uid)).data.keys().hasAny(['accessRevokedAt'])
         && request.auth.token.get('auth_time', 0) >= get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('credentialsValidAfter', 0)
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.customerId == customerId;
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.customerId == customerId
+        && exists(/databases/$(database)/documents/customers/$(customerId))
+        && active(get(/databases/$(database)/documents/customers/$(customerId)).data);
     }
     function clientAttachmentsOf(uid, orderId) {
       return request.auth != null
         && exists(/databases/$(database)/documents/serviceOrders/$(orderId))
+        && active(get(/databases/$(database)/documents/serviceOrders/$(orderId)).data)
         && get(/databases/$(database)/documents/serviceOrders/$(orderId)).data.createdBy == uid
         && clientOf(get(/databases/$(database)/documents/serviceOrders/$(orderId)).data.customerId);
     }
@@ -34,10 +74,49 @@ service cloud.firestore {
     }
     function linkedClient(uid, customerId) {
       return text(uid,1,128) && text(customerId,1,128)
+        && activeCustomerAfter(customerId)
+        && getAfter(/databases/$(database)/documents/customers/$(customerId)).data.updatedAt == request.time
         && getAfter(/databases/$(database)/documents/users/$(uid)).data.role == 'client'
         && getAfter(/databases/$(database)/documents/users/$(uid)).data.customerId == customerId
         && getAfter(/databases/$(database)/documents/users/$(uid)).data.mustChangePassword == false
+        && !getAfter(/databases/$(database)/documents/users/$(uid)).data.keys().hasAny(['customerDeletedAt','accessRevokedAt','accessRevokedBy'])
         && getAfter(/databases/$(database)/documents/accessRequests/$(uid)).data.linkedCustomerId == customerId;
+    }
+    function validClientReassignment(uid) {
+      return resource.data.role == 'client' && resource.data.mustChangePassword == false
+        && text(resource.data.customerId,1,128) && text(request.resource.data.customerId,1,128)
+        && (request.resource.data.customerId != resource.data.customerId || resource.data.keys().hasAny(['accessRevokedAt']))
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['customerId','customerDeletedAt','accessRevokedAt','accessRevokedBy'])
+        && !request.resource.data.keys().hasAny(['customerDeletedAt','accessRevokedAt','accessRevokedBy'])
+        && (resource.data.keys().hasAny(['accessRevokedAt'])
+          || (exists(/databases/$(database)/documents/customers/$(resource.data.customerId))
+            && !active(get(/databases/$(database)/documents/customers/$(resource.data.customerId)).data)))
+        && get(/databases/$(database)/documents/accessRequests/$(uid)).data.linkedCustomerId == resource.data.customerId
+        && linkedClient(uid, request.resource.data.customerId);
+    }
+    function validClientRevocation(uid) {
+      return resource.data.role == 'client' && resource.data.mustChangePassword == false
+        && text(resource.data.customerId,1,128)
+        && !resource.data.keys().hasAny(['customerDeletedAt','accessRevokedAt','accessRevokedBy'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['accessRevokedAt','accessRevokedBy'])
+        && request.resource.data.accessRevokedAt == request.time && request.resource.data.accessRevokedBy == request.auth.uid
+        && activeCustomerAfter(resource.data.customerId)
+        && getAfter(/databases/$(database)/documents/customers/$(resource.data.customerId)).data.updatedAt == request.time
+        && get(/databases/$(database)/documents/accessRequests/$(uid)).data.linkedCustomerId == resource.data.customerId
+        && getAfter(/databases/$(database)/documents/accessRequests/$(uid)).data.linkedCustomerId == resource.data.customerId;
+    }
+    function requestSourceMayChange(uid) {
+      let previous = resource.data.get('linkedCustomerId', '');
+      return previous == '' || previous == request.resource.data.linkedCustomerId
+        || (text(previous,1,128)
+          && ((exists(/databases/$(database)/documents/customers/$(previous))
+              && !active(get(/databases/$(database)/documents/customers/$(previous)).data))
+            || (exists(/databases/$(database)/documents/users/$(uid))
+              && get(/databases/$(database)/documents/users/$(uid)).data.keys().hasAny(['accessRevokedAt'])))
+          && (!exists(/databases/$(database)/documents/users/$(uid))
+            || (get(/databases/$(database)/documents/users/$(uid)).data.role == 'client'
+              && get(/databases/$(database)/documents/users/$(uid)).data.mustChangePassword == false
+              && get(/databases/$(database)/documents/users/$(uid)).data.customerId == previous)));
     }
     function validClientProfile(d) {
       return d.keys().hasAll(['role','customerId','mustChangePassword','credentialsValidAfter','createdAt'])
@@ -68,14 +147,15 @@ service cloud.firestore {
           == {'plate': d.plate, 'model': d.model, 'customerId': d.customerId};
     }
     match /{path=**}/orders/{id} { allow read: if admin(); }
+    match /{path=**}/attachments/{id} { allow read: if admin(); }
     function stage(value) { return value in ['Recebido','Chapeamento','Preparação','Pintura','Acabamento','Entregue','Veículo recebido','Aguardando avaliação','Em diagnóstico','Aguardando aprovação','Aguardando peças','Em manutenção','Em testes','Serviço concluído','Pronto para retirada']; }
     function validOrder(d) {
       return d.keys().hasAll(['customerId','vehicleId','ownerUid','createdBy','vehicle','plate','entryDate','deliveryDate','status','publicNotes','history','totalCents','paidCents','createdAt','updatedAt'])
         && d.keys().hasOnly(['customerId','vehicleId','ownerUid','createdBy','vehicle','plate','entryDate','deliveryDate','status','publicNotes','history','totalCents','paidCents','createdAt','updatedAt'])
         && text(d.customerId,1,128) && text(d.vehicleId,1,128) && d.ownerUid is string
-        && exists(/databases/$(database)/documents/customers/$(d.customerId))
-        && get(/databases/$(database)/documents/vehicles/$(d.vehicleId)).data.customerId == d.customerId
-        && d.plate == get(/databases/$(database)/documents/vehicles/$(d.vehicleId)).data.plate
+        && activeCustomerAfter(d.customerId)
+        && getAfter(/databases/$(database)/documents/vehicles/$(d.vehicleId)).data.customerId == d.customerId
+        && d.plate == getAfter(/databases/$(database)/documents/vehicles/$(d.vehicleId)).data.plate
         && text(d.vehicle,2,160) && stage(d.status) && text(d.publicNotes,0,2000)
         && d.entryDate is timestamp && (d.deliveryDate == null || (d.deliveryDate is timestamp && d.deliveryDate >= d.entryDate))
         && d.history is list && d.history.size() <= 100 && cents(d.totalCents) && cents(d.paidCents) && d.paidCents <= d.totalCents
@@ -113,15 +193,21 @@ service cloud.firestore {
     match /users/{uid} {
       allow read: if admin() || (request.auth != null && request.auth.uid == uid);
       allow create: if admin() && validClientProfile(request.resource.data)
-        && getAfter(/databases/$(database)/documents/customers/$(request.resource.data.customerId)).data.ownerUid == uid
-        && getAfter(/databases/$(database)/documents/accessRequests/$(uid)).data.linkedCustomerId == request.resource.data.customerId;
-      allow update, delete: if false;
+        && linkedClient(uid, request.resource.data.customerId);
+      allow update: if admin() && (validClientReassignment(uid) || validClientRevocation(uid) || (resource.data.role == 'client'
+        && !resource.data.keys().hasAny(['customerDeletedAt'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['customerDeletedAt'])
+        && request.resource.data.customerDeletedAt == request.time
+        && active(get(/databases/$(database)/documents/customers/$(resource.data.customerId)).data)
+        && getAfter(/databases/$(database)/documents/customers/$(resource.data.customerId)).data.deletedAt == request.time
+        && getAfter(/databases/$(database)/documents/customers/$(resource.data.customerId)).data.deletedBy == request.auth.uid));
+      allow delete: if false;
       match /orders/{orderId} {
         allow read: if admin();
         allow write: if false;
         match /attachments/{attachmentId} {
           allow read: if admin() || clientAttachmentsOf(uid, orderId);
-          allow create: if admin() && (exists(/databases/$(database)/documents/users/$(uid)/orders/$(orderId)) || exists(/databases/$(database)/documents/serviceOrders/$(orderId)))
+          allow create: if admin() && activeAttachmentOrderAfter(uid, orderId)
             && validAttachment(request.resource.data, uid, orderId, attachmentId);
           allow update, delete: if false;
           match /content/{contentId} {
@@ -129,7 +215,8 @@ service cloud.firestore {
               && get(/databases/$(database)/documents/users/$(uid)/orders/$(orderId)/attachments/$(attachmentId)).data.documentPath
                 == 'users/' + uid + '/orders/' + orderId + '/attachments/' + attachmentId + '/content/file');
             allow list: if admin();
-            allow create: if admin() && contentId == 'file' && validAttachmentContent(request.resource.data, uid, orderId, attachmentId);
+            allow create: if admin() && contentId == 'file' && activeAttachmentOrderAfter(uid, orderId)
+              && validAttachmentContent(request.resource.data, uid, orderId, attachmentId);
             allow update, delete: if false;
           }
         }
@@ -141,7 +228,7 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['kind','description','amountCents','orderId','occurredAt','createdAt'])
           && request.resource.data.kind in ['receita','despesa']
           && text(request.resource.data.description,3,200) && cents(request.resource.data.amountCents) && request.resource.data.amountCents > 0
-          && (!request.resource.data.keys().hasAny(['orderId']) || (request.resource.data.orderId is string && exists(/databases/$(database)/documents/serviceOrders/$(request.resource.data.orderId))))
+          && (!request.resource.data.keys().hasAny(['orderId']) || (request.resource.data.orderId is string && activeOrderAfter(request.resource.data.orderId)))
           && request.resource.data.occurredAt is timestamp && request.resource.data.createdAt == request.time;
         allow update, delete: if false;
       }
@@ -152,71 +239,81 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['email','createdAt'])
         && request.resource.data.email == request.auth.token.get('email', '') && request.resource.data.createdAt == request.time;
       allow update: if admin() && validAccessRequest(request.resource.data)
-        && !resource.data.keys().hasAny(['linkedCustomerId'])
+        && requestSourceMayChange(uid)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['linkedCustomerId'])
-        && linkedClient(uid, request.resource.data.linkedCustomerId)
-        && getAfter(/databases/$(database)/documents/customers/$(request.resource.data.linkedCustomerId)).data.ownerUid == uid;
+        && linkedClient(uid, request.resource.data.linkedCustomerId);
       allow delete: if false;
     }
     match /customers/{id} {
       allow read: if admin();
       allow create: if admin() && validCustomer(request.resource.data) && request.resource.data.ownerUid == ''
         && request.resource.data.createdBy == request.auth.uid && request.resource.data.createdAt == request.time;
-      allow update: if admin() && validCustomer(request.resource.data)
+      allow update: if admin() && ((validDeletion() && customerAccessSuspendedAfter(id)) || (active(resource.data) && validCustomer(request.resource.data)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','phone','ownerUid','updatedAt'])
         && (request.resource.data.ownerUid == resource.data.ownerUid
-          || (resource.data.ownerUid == '' && linkedClient(request.resource.data.ownerUid, id)));
+          || (resource.data.ownerUid == '' && linkedClient(request.resource.data.ownerUid, id)))));
       allow delete: if false;
     }
     match /vehicles/{id} {
       allow read: if admin();
       allow create: if admin() && validVehicle(request.resource.data, id)
+        && activeCustomerAfter(request.resource.data.customerId)
         && !request.resource.data.keys().hasAny(['provisioningUid'])
         && request.resource.data.ownerUid == getAfter(/databases/$(database)/documents/customers/$(request.resource.data.customerId)).data.ownerUid
         && request.resource.data.userId == request.resource.data.ownerUid
         && request.resource.data.createdBy == request.auth.uid && request.resource.data.createdAt == request.time;
       allow update: if admin() && validVehicle(request.resource.data, id)
+        && activeCustomerAfter(request.resource.data.customerId)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['model','updatedAt']);
-      allow delete: if false;
+      allow delete: if admin() && resource.data.plate == id
+        && !resource.data.keys().hasAny(['provisioningUid'])
+        && resource.data.userId == resource.data.ownerUid
+        && !existsAfter(/databases/$(database)/documents/customerVehicles/$(id));
     }
     match /customerVehicles/{id} {
       allow read: if admin() || clientOf(resource.data.customerId);
       allow create, update: if admin() && validPublicVehicle(request.resource.data, id)
+        && activeCustomerAfter(request.resource.data.customerId)
         && request.resource.data.plate == getAfter(/databases/$(database)/documents/vehicles/$(id)).data.plate
         && request.resource.data.model == getAfter(/databases/$(database)/documents/vehicles/$(id)).data.model
         && request.resource.data.customerId == getAfter(/databases/$(database)/documents/vehicles/$(id)).data.customerId;
-      allow delete: if false;
+      allow delete: if admin() && exists(/databases/$(database)/documents/vehicles/$(id))
+        && !existsAfter(/databases/$(database)/documents/vehicles/$(id));
     }
     match /serviceOrders/{id} {
       allow read: if admin() || clientOf(resource.data.customerId);
       allow create: if admin() && validOrder(request.resource.data) && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.createdAt == request.time && request.resource.data.history.size() == 0 && request.resource.data.paidCents == 0;
-      allow update: if admin() && validOrder(request.resource.data)
+      allow update: if admin() && (validDeletion() || (active(resource.data) && validOrder(request.resource.data)
         && request.resource.data.customerId == resource.data.customerId && request.resource.data.vehicleId == resource.data.vehicleId
         && request.resource.data.ownerUid == resource.data.ownerUid && request.resource.data.createdBy == resource.data.createdBy
-        && request.resource.data.createdAt == resource.data.createdAt;
+        && request.resource.data.createdAt == resource.data.createdAt));
       allow delete: if false;
     }
     match /serviceOrderInternal/{id} {
       allow read: if admin();
-      allow create, update: if admin() && existsAfter(/databases/$(database)/documents/serviceOrders/$(id))
+      allow create, update: if admin() && activeOrderAfter(id)
         && request.resource.data.keys().hasAll(['customerName','phone','description','laborCents','partsCents','internalNotes'])
         && request.resource.data.keys().hasOnly(['customerName','phone','description','laborCents','partsCents','internalNotes'])
         && text(request.resource.data.customerName,2,160) && request.resource.data.phone.matches('^[0-9]{10,11}$')
         && text(request.resource.data.description,5,2000) && text(request.resource.data.internalNotes,0,4000)
         && cents(request.resource.data.laborCents) && cents(request.resource.data.partsCents);
-      allow delete: if false;
+      allow delete: if admin() && !existsAfter(/databases/$(database)/documents/serviceOrders/$(id));
     }
     match /serviceOrderUpdates/{id} {
       allow read: if admin() || clientOf(resource.data.customerId);
       allow create: if admin()
+        && activeOrderAfter(request.resource.data.orderId)
         && request.resource.data.keys().hasAll(['orderId','customerId','createdBy','status','publicNotes','occurredAt','createdAt'])
         && request.resource.data.keys().hasOnly(['orderId','customerId','createdBy','status','publicNotes','occurredAt','createdAt'])
         && request.resource.data.customerId == getAfter(/databases/$(database)/documents/serviceOrders/$(request.resource.data.orderId)).data.customerId
         && request.resource.data.status == getAfter(/databases/$(database)/documents/serviceOrders/$(request.resource.data.orderId)).data.status
         && request.resource.data.createdBy == request.auth.uid && stage(request.resource.data.status)
         && text(request.resource.data.publicNotes,0,2000) && request.resource.data.occurredAt is timestamp && request.resource.data.createdAt == request.time;
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if admin()
+        && exists(/databases/$(database)/documents/serviceOrders/$(resource.data.orderId))
+        && !existsAfter(/databases/$(database)/documents/serviceOrders/$(resource.data.orderId));
     }
   }
 }

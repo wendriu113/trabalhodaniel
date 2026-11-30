@@ -46,9 +46,9 @@ export function AppNavigator() {
         <Stack.Screen name="NovaOrdem" component={OrderFormScreen} options={{ title: 'Nova ordem' }} />
         <Stack.Screen name="Detalhes" component={OrderDetailScreen} options={{ title: 'Ordem de serviço' }} />
         <Stack.Screen name="NovoLancamento" component={MovementFormScreen} options={{ title: 'Novo lançamento' }} />
-      </> : user ? profile?.role === 'client' && profile.customerId ? profile.mustChangePassword !== false ?
+      </> : user ? profile?.role === 'client' && profile.customerId && !profile.accessRevokedAt ? profile.mustChangePassword !== false ?
         <Stack.Screen name="SenhaInicial" component={InitialPasswordScreen} options={{ headerShown: false }} /> :
-        <Stack.Screen name="Cliente" component={ClientScreen} options={{ headerShown: false }} /> :
+        <Stack.Screen name="Cliente" navigationKey={profile.customerId} component={ClientScreen} options={{ headerShown: false }} /> :
         <Stack.Screen name="SemAcesso" component={NoAccessScreen} options={{ headerShown: false }} /> : <>
         <Stack.Screen name="Login" component={LoginScreen} options={{ headerShown: false }} />
         <Stack.Screen name="Cadastro" component={RegisterScreen} options={{ title: 'Criar conta' }} />

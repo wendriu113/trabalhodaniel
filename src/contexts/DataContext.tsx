@@ -5,7 +5,7 @@ import { useAuth } from './AuthContext';
 import type { Customer, Vehicle, ServiceOrder, Movement } from '../types';
 import { errorMessage } from '../utils/errors';
 
-type DataState = { orders: ServiceOrder[]; customers: Customer[]; vehicles: Vehicle[]; movements: Movement[]; loading: boolean; error: string; retry: () => void };
+type DataState = { orders: ServiceOrder[]; customers: Customer[]; deletedCustomerIds: string[]; vehicles: Vehicle[]; movements: Movement[]; loading: boolean; error: string; retry: () => void };
 const DataContext = createContext<DataState | null>(null);
 export function DataProvider({ children }: PropsWithChildren) {
   const { user, isAdmin } = useAuth();
@@ -38,10 +38,12 @@ export function DataProvider({ children }: PropsWithChildren) {
     }, e => { setErrors(previous => ({ ...previous, legacy: errorMessage(e) })); legacyReady(); }));
     return () => stops.forEach(stop => stop());
   }, [user?.uid, isAdmin, attempt]);
+  const deletedCustomers = new Set(customers.filter(customer => customer.deletedAt).map(customer => customer.id));
   const joined = [...orders.filter(order => internal[order.id]).map(order => ({ ...order, ...internal[order.id] })),
     ...legacy.filter(old => !orders.some(order => order.id === old.legacyOrderId && order.createdBy === old.legacyUid))]
+    .filter(order => !order.deletedAt && !deletedCustomers.has(order.customerId))
     .sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis());
-  return <DataContext.Provider value={{ orders: joined, customers, vehicles, movements, loading: pending > 0, error: Object.values(errors).filter(Boolean).join('\n'), retry: () => setAttempt(n => n + 1) }}>{children}</DataContext.Provider>;
+  return <DataContext.Provider value={{ orders: joined, customers: customers.filter(customer => !customer.deletedAt), deletedCustomerIds: [...deletedCustomers], vehicles: vehicles.filter(vehicle => !deletedCustomers.has(vehicle.customerId)), movements, loading: pending > 0, error: Object.values(errors).filter(Boolean).join('\n'), retry: () => setAttempt(n => n + 1) }}>{children}</DataContext.Provider>;
 }
 export function useData() {
   const data = useContext(DataContext);

@@ -3,7 +3,7 @@ import { Pressable, Text, View } from 'react-native';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { useAuth } from '../contexts/AuthContext';
 import { firebase } from '../config/firebase';
-import { Button, EmptyState, Icon, Loading, Notice, PageHeading, Screen } from '../components/ui';
+import { Button, EmptyState, FormModal, Icon, Loading, Notice, PageHeading, Screen } from '../components/ui';
 import { shared, colors } from '../theme';
 import { type ServiceOrder, type Vehicle } from '../types';
 import { clientStage, dateLabel, money } from '../utils/domain';
@@ -12,8 +12,27 @@ import { requestClientAccess } from '../services/customers';
 import { Attachments } from '../components/Attachments';
 import { StatusBadge } from '../components/OrderCard';
 
+function ClientLogoutButton({ variant = 'primary' }: { variant?: 'primary' | 'secondary' }) {
+  const { logout } = useAuth();
+  const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  async function leave() {
+    if (busy) return;
+    setBusy(true); setError('');
+    try { await logout(); } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
+  }
+  return <>
+    <Button title="Sair da conta" variant={variant} disabled={busy} onPress={() => { setError(''); setOpen(true); }} />
+    <FormModal title="Sair da conta?" visible={open} onClose={() => setOpen(false)} busy={busy}>
+      <Text style={shared.body}>Você precisará fazer login novamente para acessar sua conta.</Text>
+      <Notice text={error} />
+      <Button title="Confirmar saída" variant="danger" busy={busy} onPress={leave} />
+      <Button title="Continuar na conta" variant="secondary" disabled={busy} onPress={() => setOpen(false)} />
+    </FormModal>
+  </>;
+}
+
 export function NoAccessScreen() {
-  const { user, logout, error } = useAuth();
+  const { user, profile, error } = useAuth();
   const [failure, setFailure] = useState('');
   const [pending, setPending] = useState(true), [requested, setRequested] = useState(false), [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -23,40 +42,44 @@ export function NoAccessScreen() {
     return () => { active = false; };
   }, [user?.uid, attempt]);
   return <Screen style={{ maxWidth: 640 }}>
-    <PageHeading title="Acesso não liberado" subtitle="Apresente os dados abaixo ao responsável da oficina. Após verificar sua identidade, ele poderá vincular sua conta ao cadastro de cliente." />
+    <PageHeading title={profile?.accessRevokedAt ? 'Acesso removido' : 'Acesso não liberado'} subtitle={profile?.accessRevokedAt ? 'O acesso deste e-mail ao cliente foi removido. O responsável pela oficina pode liberar um novo vínculo para esta conta.' : 'Apresente os dados abaixo ao responsável da oficina. Após verificar sua identidade, ele poderá vincular sua conta ao cadastro de cliente.'} />
     <View style={shared.card}><Text style={shared.label}>E-mail da conta:</Text><Text selectable style={shared.body}>{user?.email || 'Não informado'}</Text><Text style={shared.label}>UID da conta:</Text><Text selectable style={shared.body}>{user?.uid}</Text></View>
     <Notice text={failure || error} />
     {requested && <Notice success text="Solicitação registrada. O acesso será liberado aqui quando a oficina concluir o vínculo." />}
     <Button title="Tentar novamente" variant="secondary" busy={pending} onPress={() => setAttempt(value => value + 1)} />
-    <Button title="Sair da conta" onPress={() => { logout().catch(e => setFailure(errorMessage(e))); }} />
+    <ClientLogoutButton />
   </Screen>;
 }
 export function InitialPasswordScreen() {
-  const { logout } = useAuth();
-  const [error, setError] = useState('');
   return <Screen style={{ maxWidth: 520 }}><PageHeading title="Acesso antigo precisa de revisão" subtitle="Esta conta ainda usa uma credencial inicial. Para usar uma conta com e-mail e senha pessoal, a oficina precisa verificar sua identidade e revisar o vínculo antigo em ambiente administrativo. Essa troca não é automática no aplicativo." />
-    <Notice text={error} /><Button title="Sair da conta" onPress={() => { logout().catch(e => setError(errorMessage(e))); }} />
+    <ClientLogoutButton />
   </Screen>;
 }
 export function ClientScreen() {
-  const { profile, logout } = useAuth();
+  const { profile } = useAuth();
   const [orders, setOrders] = useState<ServiceOrder[]>([]), [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [error, setError] = useState(''), [pending, setPending] = useState(2), [attempt, setAttempt] = useState(0);
   const [openOrderId, setOpenOrderId] = useState<string | null>(null);
   useEffect(() => {
-    setOrders([]); setVehicles([]); setPending(2); setError('');
-    if (!profile?.customerId) { setPending(0); return; }
+    setOrders([]); setVehicles([]); setPending(2); setError(''); setOpenOrderId(null);
+    if (!profile?.customerId || profile.customerDeletedAt || profile.accessRevokedAt) { setPending(0); return; }
     const subscribe = <T,>(name: string, setter: (rows: T[]) => void) => {
       let first = true;
       const ready = () => { if (first) { first = false; setPending(n => n - 1); } };
       return onSnapshot(query(collection(firebase().db, name), where('customerId', '==', profile.customerId)), snapshot => {
-        setter(snapshot.docs.map(d => ({ ...d.data({ serverTimestamps: 'estimate' }), id: d.id }) as T)); ready();
+        setter(snapshot.docs.filter(d => !d.data().deletedAt).map(d => ({ ...d.data({ serverTimestamps: 'estimate' }), id: d.id }) as T)); ready();
       }, e => { setter([]); setError(errorMessage(e)); ready(); });
     };
     const stops = [subscribe('serviceOrders', setOrders), subscribe('customerVehicles', setVehicles)];
     return () => stops.forEach(stop => stop());
-  }, [profile?.customerId, attempt]);
-  return <Screen><View style={shared.between}><Icon name="car-sport-outline" size={40} /><Button title="Sair da conta" variant="secondary" onPress={() => { logout().catch(e => setError(errorMessage(e))); }} /></View>
+  }, [profile?.customerId, profile?.customerDeletedAt, profile?.accessRevokedAt, attempt]);
+  if (profile?.accessRevokedAt) return <NoAccessScreen />;
+  if (profile?.customerDeletedAt) return <Screen style={{ maxWidth: 640 }}>
+    <PageHeading title="Cadastro excluído" subtitle="A oficina excluiu seu cadastro. O acesso aos veículos e serviços foi suspenso. Entre em contato com o responsável se precisar recuperar o acesso." />
+    <Notice text={error} />
+    <ClientLogoutButton />
+  </Screen>;
+  return <Screen><View style={shared.between}><Icon name="car-sport-outline" size={40} /><ClientLogoutButton variant="secondary" /></View>
     <PageHeading title="Meus veículos" subtitle="Acompanhe os serviços e as informações publicadas pela oficina." />
     <Notice text={error} />{error && <Button title="Tentar novamente" onPress={() => setAttempt(n => n + 1)} />}
     {pending > 0 ? <Loading /> : !error && <>

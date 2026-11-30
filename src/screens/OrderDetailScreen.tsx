@@ -11,11 +11,11 @@ import { colors, shared } from '../theme';
 import { stagesFor, type Stage } from '../types';
 import { dateLabel, localDay, money, nextStage, parseMoney } from '../utils/domain';
 import { errorMessage } from '../utils/errors';
-import { advanceOrder, newMovementId, registerOrderPayment } from '../services/orders';
+import { advanceOrder, deleteOrder, newMovementId, registerOrderPayment } from '../services/orders';
 import type { RootStackParams } from '../navigation/types';
 
 export function OrderDetailScreen({ route, navigation }: NativeStackScreenProps<RootStackParams, 'Detalhes'>) {
-  const { user } = useAuth();
+  const { user, isAdmin } = useAuth();
   const { orders, movements, loading, error: loadError, retry } = useData();
   const order = orders.find(o => o.id === route.params.id);
   const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState(''), [success, setSuccess] = useState('');
@@ -24,6 +24,7 @@ export function OrderDetailScreen({ route, navigation }: NativeStackScreenProps<
   const [selected, setSelected] = useState<Stage>('Aguardando peças');
   const [paymentOpen, setPaymentOpen] = useState(false), [payment, setPayment] = useState(''), [paymentDescription, setPaymentDescription] = useState('');
   const [paymentDate, setPaymentDate] = useState(localDay(new Date())), [paymentId, setPaymentId] = useState('');
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const saving = useRef(false);
   if (loading) return <Screen><Loading /></Screen>;
   if (loadError) return <Screen><Notice text={loadError} /><Button title="Tentar novamente" onPress={retry} /></Screen>;
@@ -43,6 +44,15 @@ export function OrderDetailScreen({ route, navigation }: NativeStackScreenProps<
     try {
       await registerOrderPayment(user.uid, order.id, paymentId, paymentDescription, parseMoney(payment), paymentDate);
       setPaymentOpen(false); setSuccess('Pagamento registrado na ordem e no financeiro.');
+    } catch (e) { setError(errorMessage(e)); } finally { saving.current = false; setBusy(false); }
+  }
+  async function removeOrder() {
+    if (!user || !isAdmin || !order || saving.current) return;
+    saving.current = true; setBusy(true); setError('');
+    try {
+      await deleteOrder(user.uid, order.id);
+      setDeleteOpen(false);
+      navigation.goBack();
     } catch (e) { setError(errorMessage(e)); } finally { saving.current = false; setBusy(false); }
   }
   return <Screen>
@@ -72,6 +82,14 @@ export function OrderDetailScreen({ route, navigation }: NativeStackScreenProps<
       <Text style={shared.muted}>{`${dateLabel(order.entryDate.toDate())} · Recebido\nAtendimento aberto na oficina.`}</Text>
       {order.history.map((event, index) => <View key={index} style={{ borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 12, gap: 5 }}><Text style={shared.label}>{dateLabel(event.occurredAt.toDate())} · {event.stage}</Text><Text style={shared.muted}>{event.note}</Text></View>)}
     </View>
+    {isAdmin && !order.legacyUid && <Button title="Excluir ordem" icon="trash-outline" variant="danger" disabled={busy} onPress={() => { setError(''); setDeleteOpen(true); }} />}
+    <FormModal title="Excluir ordem de serviço" visible={deleteOpen} onClose={() => setDeleteOpen(false)} busy={busy}>
+      <Text style={shared.body}>Excluir a ordem do veículo {order.plate}? Ela sairá das listas e do portal do cliente.</Text>
+      <Text style={shared.muted}>Os dados do atendimento, histórico, fotos e notas fiscais serão preservados no banco. Pagamentos já registrados continuam no financeiro.</Text>
+      <Notice text={error} />
+      <Button title="Cancelar" variant="secondary" disabled={busy} onPress={() => setDeleteOpen(false)} />
+      <Button title="Confirmar exclusão" variant="danger" onPress={removeOrder} busy={busy} />
+    </FormModal>
     <FormModal title="Atualizar andamento" visible={open} onClose={() => setOpen(false)} busy={busy}>
       <Text style={shared.body}>Status atual: {expected}. Selecione a nova etapa.</Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{stages.map(stage => <Chip key={stage} title={stage} selected={selected === stage} onPress={() => setSelected(stage)} />)}</View>

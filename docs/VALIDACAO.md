@@ -1,5 +1,284 @@
 # Verificação da entrega
 
+## Carregamento do módulo de arquivos no Android — 29/11/2026
+
+Após o ajuste do envio, o aparelho relatou `Requiring unknown module "1375"`
+no carregamento tardio de `expo-file-system`, seguido por construtor indefinido.
+O fragmento servido continha o módulo `Paths.ts` com esse ID; não havia
+evidência de dependência ausente. O serviço passou a importar `File` e `Paths`
+estaticamente, tanto no envio quanto na abertura de notas, e o Metro foi
+reiniciado com `--clear` para descartar o estado de carregamento anterior.
+
+Lint, TypeScript e 14 testes passaram. O pacote inicial Android foi solicitado
+ao Metro com `lazy=true` e retornou HTTP 200, incluindo `index`, `Paths` e `File`
+do pacote de arquivos e sem importação dinâmica desse pacote no serviço.
+Metadados: `.cache/metro-module-review/static-metadata.json`. O inspector
+aceitou recarregar o aparelho, mas não disponibilizou avaliação de JavaScript;
+o envio completo no dispositivo continua dependendo de confirmação prática.
+
+O E2E web principal também passou após a importação estática, incluindo fotos
+e notas fiscais. Log: `.cache/metro-fix/e2e.log`.
+
+## Envio de imagens no Android — 29/11/2026
+
+O Expo 57 instala `expo/fetch` como transporte padrão no celular. Seu
+serializador rejeita o descritor antigo `{ uri, name, type }` antes de acessar
+a rede; o tratamento de erro mostrava essa rejeição como falha de conexão ao
+ImgBB. O envio agora usa `File` de `expo-file-system` no Android/iOS e `Blob`
+na web, ambos compatíveis com o multipart do Expo. A leitura nativa deixa de
+usar `fetch(uri).blob()`, removendo a cópia desnecessária e seu aviso.
+
+Lint, TypeScript e 14 testes passaram. O novo teste executa o serviço com a
+interface de arquivo Android simulada e o serializador real do Expo instalado:
+falhava antes da correção e passou depois, cobrindo foto, bytes da nota fiscal,
+tamanho real e descrição obrigatória. Esse teste não equivale a um envio
+completo executado no aparelho físico.
+
+O E2E web principal também passou, incluindo envio/abertura de foto e envio,
+leitura privada e download da nota fiscal. O cenário usa os emuladores
+`demo-sgo` e respostas simuladas do ImgBB, sem gravar dados no projeto real.
+Log: `.cache/imgbb-native/e2e.log`.
+
+## Seleção de cliente e veículo na nova OS — 29/11/2026
+
+O formulário oferece **Selecionar cliente e veículo**, com busca por nome,
+modelo ou placa e uma opção por veículo. A seleção preenche os quatro campos;
+cancelar ou fechar preserva a escolha anterior. A placa continua aceitando
+digitação direta e o vínculo permanece bloqueado na edição. A lista reutiliza
+os clientes e veículos ativos já carregados, sem novas consultas ou migração.
+
+Lint, TypeScript, 13 testes unitários e o E2E principal passaram. O navegador
+confirmou busca por cliente/modelo/placa com hífen ou espaço, resultado vazio,
+seleção, preenchimento automático, cancelamento/X, placa direta e edição.
+Captura mobile: `.cache/order-selector/mobile.png`; log: `.cache/order-selector-e2e.log`.
+Os testes usaram emuladores `demo-sgo`; não houve alteração de regras ou dados reais.
+
+## Remoção individual de acesso — 29/11/2026
+
+Cada e-mail em **Acesso ao aplicativo** oferece **Remover**. O modal identifica
+a conta e exige **Confirmar remoção**; **Cancelar** não grava alterações.
+`unlinkCustomerAccount` confere administrador e vínculo atual na transação,
+marca o perfil com `accessRevokedAt`/`accessRevokedBy` e atualiza o cliente para
+coordenar operações concorrentes. Conta Auth, UID, senha, primeiro `ownerUid`,
+solicitação, cliente, veículos, ordens, anexos e financeiro são preservados.
+Os outros e-mails continuam com acesso.
+
+As regras bloqueiam a conta revogada e impedem falsificar a marca, alterar
+credenciais ou apagar apenas os marcadores para reativar o acesso. O portal
+apresenta **Acesso removido**. O administrador pode desfazer a remoção por um
+vínculo completo no mesmo cliente ou vincular a conta a outro cliente ativo;
+perfil, solicitação e destino precisam permanecer coerentes no mesmo commit.
+Contas ativas sem revogação continuam impedidas de trocar de cliente ativo.
+
+Lint, TypeScript, 13 testes unitários, 40 testes de regras/serviços/migração e
+os seis cenários E2E web passaram em `demo-sgo`. Foram confirmados cancelamento,
+remoção de apenas uma entre duas contas, bloqueio de dados e arquivos para essa
+conta, preservação do outro acesso, reativação e reutilização. O cenário anterior
+de exclusão/reutilização do cliente também passou. Execução nativa não foi
+demonstrada nesta etapa.
+
+As regras Firestore foram publicadas em `ddm1-ceddf` em **29/11/2026, às 18:35 BRT**.
+A fonte remota foi conferida idêntica à local; leituras anônimas de clientes,
+perfis e ordens retornaram HTTP 403. Nenhum acesso real foi removido pelos testes.
+As regras Storage foram validadas em emulador, mas não publicadas: não existe
+release Storage no projeto; não houve provisionamento de bucket ou mudança de plano.
+Backup remoto anterior: `.cache/remove-access/backup-2026-11-29T21-30-46-464Z/`.
+Evidências em `.cache/remove-access/`: `validation.log`, `results.json`,
+`deploy.log` e `remote-verification.json`.
+
+A mudança é aditiva, sem migração em lote. Para reverter a interface mantendo
+revogações, preserve as verificações novas nas regras: a versão anterior não
+entende os marcadores e sua republicação isolada pode reabrir acessos removidos.
+Para desfazer uma remoção, use o vínculo administrativo completo descrito no README.
+
+## Vários e-mails e reutilização de acesso — 29/11/2026
+
+O cadastro lista todos os e-mails com perfil e solicitação vinculados e oferece
+**Adicionar acesso** mesmo quando já existe um vínculo. Cada conta mantém um
+único cliente ativo. Após excluir o cliente anterior, o administrador pode
+selecionar a mesma conta em outro cadastro: UID, e-mail, senha, criação do perfil
+e restrições das credenciais são preservados. A transação altera somente o
+cliente do perfil/solicitação, remove a suspensão e atualiza o cliente de destino.
+`ownerUid` permanece como referência histórica do primeiro vínculo.
+
+As regras exigem administrador, destino ativo, origem explicitamente excluída e
+perfil/solicitação coerentes no mesmo commit. Reatribuição com origem ativa,
+gravações parciais, alteração de papel ou credenciais e autoatribuição pelo
+cliente são recusadas. Os documentos antigos, anexos, informações internas e
+financeiro permanecem na origem. O portal reinicia seu estado ao mudar de cliente
+e a conta transferida passa a consultar somente o novo vínculo.
+
+Lint, TypeScript, 13 testes unitários, 38 testes de regras/serviços/migração e os
+seis cenários E2E web passaram em `demo-sgo`. O cenário novo confirmou dois
+e-mails no mesmo cliente, login de ambos, exclusão da origem, reutilização do
+primeiro e-mail com a mesma senha e UID, suspensão do segundo até nova liberação
+e preservação dos registros antigos. Contas sem perfil também podem ser
+selecionadas quando a solicitação aponta para um cliente explicitamente excluído;
+a seleção usa as marcas reais dos clientes, sem inferir exclusão pela lista ativa.
+
+As regras foram publicadas em `ddm1-ceddf` em **29/11/2026, às 18:18 BRT**,
+somente com `firestore:rules`. A fonte remota foi conferida idêntica à local;
+leituras anônimas de clientes, perfis e ordens retornaram HTTP 403. Não houve
+reatribuição de contas reais, mudança de senha, migração em lote ou alteração de
+plano. O backup remoto anterior está em
+`.cache/customer-access/backup-2026-11-29T21-12-56-990Z/`.
+Evidências: `.cache/customer-access/validation.log`, `results.json`, `deploy.log`
+e `remote-verification.json`. A reversão administrativa está documentada no
+README; as regras do protótipo continuam sujeitas à revisão antes de distribuição
+ampla. Execução nativa não foi demonstrada nesta etapa.
+
+## Pagamento de ordens anteriores aos campos de cobrança — 29/11/2026
+
+A leitura do registro informado confirmou a ausência de `totalCents` e
+`paidCents`, com orçamento interno válido de R$ 246,00, cliente ativo e veículo
+vinculado corretamente. Nenhuma receita estava ligada à ordem. A tela calculava
+o orçamento por compatibilidade, mas o serviço gravava somente `paidCents`;
+faltava `totalCents` no documento final exigido pelas regras. O mesmo
+`permission-denied` foi reproduzido no emulador antes da correção.
+
+`registerOrderPayment` agora consulta o orçamento interno quando falta o total,
+valida os valores e grava `totalCents`, `paidCents` e a receita na mesma
+transação. Total e pagamentos existentes são preservados; datas inválidas e
+valores acima do saldo são rejeitados. O mesmo identificador não duplica o
+pagamento e não pode ser reaproveitado para outra ordem ou valor.
+
+Lint, TypeScript, 13 testes unitários e os três testes de serviço de
+pagamento/exclusão passaram. A regressão web confirmou a quitação de R$ 246,00
+em ordem antiga, uma única receita e preservação de histórico, orçamento
+interno e anexos. O teste de pagamento foi repetido e aprovado após acrescentar
+a rejeição de identificadores com outra ordem ou valor.
+
+Os testes usaram `demo-sgo` nos emuladores. O projeto real foi somente
+consultado: nenhum pagamento, migração ou alteração de cadastro foi executado
+nele. A correção não altera nem republica regras; a cobrança antiga é completada
+quando o administrador confirma o pagamento pelo app. Evidências privadas em
+`.cache/payment-investigation/`: `reproduction.log`, `service-tests.log`,
+`e2e.log` e `payment-final.log`.
+
+## Exclusão lógica de clientes e ordens — 29/11/2026
+
+O administrador pode excluir clientes com conta vinculada, veículos ou ordens,
+e ordens com pagamentos, fotos ou notas. A operação acrescenta `deletedAt`,
+`deletedBy` e `updatedAt`, preservando os documentos e os lançamentos financeiros.
+Clientes excluídos, seus veículos e ordens saem das listas ativas. Ordens
+excluídas também saem do portal; seus anexos novos não são mais disponibilizados
+ao cliente. Perfis associados ao cliente recebem `customerDeletedAt` na mesma
+transação e o portal apresenta **Cadastro excluído**. A conta Auth é preservada.
+
+As regras exigem custom claim administrativa, preservam os demais campos e
+impedem exclusão física de clientes/ordens, reativação pelo SDK e novas edições,
+vínculos, pagamentos ou anexos em registros excluídos. A exclusão de cliente com
+perfil principal vinculado exige suspender esse perfil no mesmo commit. Clientes
+continuam consultando somente os documentos públicos do próprio vínculo; o app
+filtra a marca de exclusão sem exigir migração dos documentos antigos.
+
+Lint, TypeScript, 13 testes unitários, 33 testes de regras/serviços de exclusão
+e os cinco cenários E2E web passaram. A interface confirmou cancelamento,
+exclusão de OS paga/com nota, permanência do pagamento no financeiro, remoção
+das listas/portal e suspensão do cliente vinculado. Os testes usaram somente
+`demo-sgo` nos emuladores; execução nativa e exclusão com conta real não foram
+demonstradas nesta etapa. A exportação web foi gerada pelo E2E.
+
+As regras Firestore foram publicadas em `ddm1-ceddf` em 29/11/2026, às **14:12 BRT**,
+somente com `firestore:rules`. A fonte remota foi conferida como idêntica à local;
+leituras anônimas de clientes, ordens e dados internos retornaram HTTP 403.
+Nenhum cadastro, conta, arquivo ou lançamento real foi excluído nos testes.
+O backup remoto anterior está em
+`.cache/soft-delete-rules-before-2026-11-29T17-02-13-455Z/`.
+Evidências: `.cache/soft-delete-verification.log`,
+`.cache/soft-delete-e2e-final.log`, `.cache/soft-delete-deploy.log` e
+`.cache/soft-delete-remote-verification.json`.
+
+As regras Storage foram validadas localmente, mas não publicadas: o projeto não
+apresentou release Storage e a consulta dos buckets falhou. Não houve mudança de
+plano nem provisionamento de bucket. Arquivos Storage legados continuam sujeitos
+à configuração do serviço. Novas notas permanecem no Firestore e fotos no ImgBB.
+A reversão das marcas em ambiente confiável está descrita no README; não há
+reescrita em lote, restauração automática ou mudança de titularidade. As seções
+abaixo registram o comportamento histórico, anterior a esta exclusão lógica.
+
+## Exclusão administrativa de clientes e veículos — 27/11/2026
+
+O detalhe do cliente oferece **Excluir cliente** e uma lixeira com a placa para
+**Excluir veículo**. Os modais identificam o cadastro, permitem cancelar e exigem
+confirmação; envio repetido e fechamento durante a gravação ficam bloqueados.
+Somente a custom claim administrativa autoriza a exclusão no Firestore.
+
+`deleteCustomer` exige ausência de veículos/projeções, ordens, perfis e solicitações
+de acesso vinculados. Conta associada ou ordem legada pelo identificador/telefone
+bloqueiam a exclusão. `deleteVehicle` confere ordens pelo identificador, placa e
+registros legados; identificadores antigos e projeção inconsistente são preservados.
+A exclusão do veículo privado e da projeção pública ocorre na mesma transação;
+nenhuma conta Authentication, ordem ou cadastro do cliente é removido nessa operação.
+
+A criação de veículo toca o cliente elegível à exclusão. A criação de OS toca os
+cadastros elegíveis de cliente e veículo; as transações concorrentes repetem as
+consultas de vínculos. As regras usam `getAfter` para impedir a criação de uma OS
+no mesmo lote que remove seu cliente/veículo. Não há alteração de modelo ou migração.
+
+Lint, TypeScript, 13 testes unitários, 33 testes emulados de regras/serviços/backend/
+migração e cinco cenários E2E passaram. A interface confirmou cancelamento,
+exclusão física e bloqueios de vínculos, mantendo o fluxo anterior de ordens e
+anexos. Evidências: `.cache/delete-customers/checks-0.log` e `checks-1.log`.
+Os testes usam `demo-sgo`; nenhum dado real foi excluído.
+O backup remoto desta etapa está em `.cache/delete-customers/before.rules`,
+com a release em `before.json`. Os logs ficam na mesma pasta.
+
+Publicação concluída somente em `firestore:rules` no projeto `ddm1-ceddf`, sem
+alterar Authentication, Storage, Functions, índices ou plano. A fonte remota foi
+conferida e corresponde à local às 23:09 BRT de 27/11/2026. A release está em
+`.cache/delete-customers/published.json`, e a saída da publicação em `deploy.log`.
+
+As regras são um protótipo que restringe a exclusão à administração, preserva
+contas vinculadas e exige a remoção atômica das projeções de veículo; devem ser
+revisadas antes da distribuição ampla. Para reverter, preserve a fonte atual e
+republique somente o backup remoto. Restaurar regras não recupera cadastros cuja
+exclusão tenha sido confirmada. A execução nativa no aparelho continua pendente.
+
+## Exclusão administrativa de ordens — 27/11/2026
+
+O administrador abre **Excluir ordem** nos detalhes, pode cancelar e precisa
+confirmar a remoção definitiva. `deleteOrder` verifica sessão e custom claim,
+consulta anexos no servidor e exclui ordem pública, dados internos e atualizações
+na mesma transação. Clientes e visitantes não recebem autorização de exclusão.
+
+Ordens com pagamentos, anexos em qualquer namespace, original legado ou dados de
+pagamento antigos não são excluídas. Clientes, veículos e contas são preservados.
+O upload de anexos toca atomicamente o pai elegível à exclusão; se concorrer com a
+transação, ela confere os anexos novamente. O upload em ordens anteriores aos
+campos financeiros mantém o documento original e não exige migração.
+
+Lint, TypeScript, 13 testes unitários e 28 testes emulados de regras, serviço,
+backend e migração passaram. A suíte de interface inclui cancelamento, remoção
+física com retorno à lista, preservação dos vínculos e bloqueios por pagamentos,
+anexos e campos antigos, além de upload de nota em ordem anterior ao financeiro.
+Os quatro cenários de interface passaram: três na rodada geral e o cenário do portal
+na repetição direcionada após corrigir expectativas antigas do teste (pagamento
+vinculado à OS e abertura dos detalhes após navegação). A primeira tentativa de
+rodar regras e interface no mesmo emulador deixou fixtures parciais; a repetição
+isolou o banco de interface. Evidências: `.cache/delete-admin/checks-0.log`,
+`e2e-final.log` e `e2e-portal-final.log`. Os testes usam exclusivamente `demo-sgo`;
+nenhum documento real foi excluído. A execução nativa no aparelho não foi realizada.
+
+O backup das regras remotas de `ddm1-ceddf` está em
+`.cache/delete-admin/before.rules`, com release e data em `before.json`. A fonte
+remota anterior ainda não continha os campos financeiros já usados pelo código
+local (`totalCents`, `paidCents`, `movements.orderId`). A publicação alinhou
+essa validação ao app. Documentos antigos continuam preservados; nenhuma migração
+automática de pagamentos é feita. O script reversível de atualização dos campos
+financeiros permanece separado em `scripts/migrate-order-billing.mjs`.
+
+As regras foram publicadas com sucesso somente em `firestore:rules`. A leitura da
+fonte remota confirmou igualdade com a local às 20:34 BRT de 27/11/2026, conforme
+`.cache/delete-admin/published.json`; saída da publicação em `deploy.log`.
+Authentication, Storage, Functions, índices e plano não foram alterados.
+
+As regras são um protótipo com autorização por claim administrativa, recusa para
+clientes/visitantes e exclusão atômica do par público/interno; devem ser revisadas
+antes de distribuição ampla. Para reverter as permissões, preserve também a fonte
+atual e republique somente o backup remoto; isso não recupera ordens que um
+administrador já tenha confirmado excluir. Não há alteração de modelo nesta etapa.
+
 ## Fotos e notas fiscais no portal do cliente — 21/11/2026
 
 O portal lista os anexos da própria OS e permite abrir fotos/notas, sem controles

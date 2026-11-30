@@ -9,12 +9,22 @@ service firebase.storage {
         let order = firestore.get(/databases/(default)/documents/serviceOrders/$(orderId)).data;
         let profile = firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
         return order.createdBy == uid && profile.role == 'client' && profile.mustChangePassword == false
+          && !order.keys().hasAny(['deletedAt']) && !profile.keys().hasAny(['customerDeletedAt'])
+          && !profile.keys().hasAny(['accessRevokedAt'])
           && request.auth.token.get('auth_time', 0) >= profile.get('credentialsValidAfter', 0)
           && profile.customerId == order.customerId;
       }
+      function activeOrder() {
+        return !firestore.exists(/databases/(default)/documents/serviceOrders/$(orderId))
+          || (!firestore.get(/databases/(default)/documents/serviceOrders/$(orderId)).data.keys().hasAny(['deletedAt'])
+            && activeCustomer(firestore.get(/databases/(default)/documents/serviceOrders/$(orderId)).data.customerId));
+      }
+      function activeCustomer(customerId) {
+        return !firestore.get(/databases/(default)/documents/customers/$(customerId)).data.keys().hasAny(['deletedAt']);
+      }
       allow get: if admin() || (request.auth != null && clientFile());
       allow list: if admin();
-      allow create: if admin()
+      allow create: if admin() && activeOrder()
         && request.resource.size > 0 && request.resource.size <= 5 * 1024 * 1024
         && request.resource.contentType.matches('image/(jpeg|png)|application/pdf');
       // Exclusão usada para limpar um upload cujo registro no Firestore falhou.

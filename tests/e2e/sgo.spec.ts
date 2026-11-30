@@ -57,7 +57,7 @@ test('cliente se cadastra, oficina vincula acesso e salva OS; portal mostra veí
     return ['127.0.0.1', 'localhost'].includes(url.hostname) || ['data:', 'blob:'].includes(url.protocol) ? route.continue() : route.abort('blockedbyclient');
   });
   const suffix = Date.now();
-  const clientEmail = `cliente-${suffix}@sgo.test`, clientPassword = 'ClienteSenha123!';
+  const clientEmail = `cliente-${suffix}@sgo.test`, clientPassword = 'Cliente1';
   const email = `admin-${suffix}@sgo.test`, password = 'Oficina123!';
   const account = await getAuth(backend).createUser({ email, password, displayName: 'Oficina' });
   await getAuth(backend).setCustomUserClaims(account.uid, { admin: true });
@@ -72,7 +72,16 @@ test('cliente se cadastra, oficina vincula acesso e salva OS; portal mostra veí
   await expect(page.getByRole('alert')).toContainText(/e-mail.*senha/i);
   await page.getByRole('button', { name: 'Criar conta', exact: true }).click();
   await page.getByLabel('E-mail', { exact: true }).filter({ visible: true }).fill(clientEmail);
+  await expect(page.getByText('De 8 a 128 caracteres, com letras e números.', { exact: true })).toBeVisible();
+  for (const invalidPassword of ['Client1', 'abcdefgh', '12345678']) {
+    await page.getByLabel('Senha', { exact: true }).filter({ visible: true }).fill(invalidPassword);
+    await page.getByLabel('Confirmar senha', { exact: true }).filter({ visible: true }).fill(invalidPassword);
+    await page.getByRole('button', { name: 'Cadastrar', exact: true }).click();
+    await expect(page.getByRole('alert')).toContainText('A senha deve ter de 8 a 128 caracteres, com letras e números.');
+  }
   await page.getByLabel('Senha', { exact: true }).filter({ visible: true }).fill(clientPassword);
+  await page.getByRole('button', { name: 'Cadastrar', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('As senhas não coincidem.');
   await page.getByLabel('Confirmar senha', { exact: true }).filter({ visible: true }).fill(clientPassword);
   await page.getByRole('button', { name: 'Cadastrar', exact: true }).click();
   await expect(page.getByText('Acesso não liberado', { exact: true })).toBeVisible();
@@ -83,6 +92,9 @@ test('cliente se cadastra, oficina vincula acesso e salva OS; portal mostra veí
   expect((await getFirestore(backend).doc(`users/${clientAccount.uid}`).get()).exists).toBe(false);
   expect((await getAuth(backend).getUser(clientAccount.uid)).customClaims?.admin).not.toBe(true);
   await page.getByRole('button', { name: 'Sair da conta', exact: true }).click();
+  await expect(page.getByRole('dialog').getByText('Sair da conta?', { exact: true })).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirmar saída', exact: true }).click();
+  await expect(page.getByLabel('E-mail', { exact: true }).filter({ visible: true })).toBeVisible();
   await page.getByLabel('E-mail', { exact: true }).filter({ visible: true }).fill(email);
   await page.getByLabel('Senha', { exact: true }).filter({ visible: true }).fill(password);
   await page.getByRole('button', { name: 'Entrar', exact: true }).click();
@@ -172,7 +184,48 @@ test('cliente se cadastra, oficina vincula acesso e salva OS; portal mostra veí
   await customerRow.click();
   await page.getByRole('tab', { name: /Ordens/ }).click();
   await page.getByRole('button', { name: 'Nova ordem', exact: true }).click();
+  await page.getByRole('button', { name: 'Selecionar cliente e veículo', exact: true }).click();
+  await expect(modal.getByText('Selecionar cliente e veículo', { exact: true })).toBeVisible();
+  const vehicleSearch = modal.getByLabel('Buscar por cliente, veículo ou placa', { exact: true });
+  const vehicleOptions = modal.getByRole('button', { name: /^Selecionar veículo / });
+  await vehicleSearch.fill('ANA SOUZA');
+  await expect(vehicleOptions).toHaveCount(2);
+  await mkdir('.cache/order-selector', { recursive: true });
+  await page.screenshot({ path: '.cache/order-selector/mobile.png', fullPage: true });
+  await vehicleSearch.fill('GOL');
+  await expect(vehicleOptions).toHaveCount(1);
+  await expect(modal.getByRole('button', { name: 'Selecionar veículo DEF1234 de Ana Souza', exact: true })).toBeVisible();
+  await vehicleSearch.fill('abc-1d23');
+  await expect(vehicleOptions).toHaveCount(1);
+  await expect(modal.getByRole('button', { name: 'Selecionar veículo ABC1D23 de Ana Souza', exact: true })).toBeVisible();
+  await vehicleSearch.fill('abc 1d23');
+  await expect(vehicleOptions).toHaveCount(1);
+  await vehicleSearch.fill('veículo inexistente');
+  await expect(vehicleOptions).toHaveCount(0);
+  await expect(modal.getByText('Nenhum veículo encontrado', { exact: true })).toBeVisible();
+  await vehicleSearch.fill('Gol');
+  await modal.getByRole('button', { name: 'Selecionar veículo DEF1234 de Ana Souza', exact: true }).click();
+  await expect(modal).not.toBeVisible();
+  await expect(page.getByLabel('Placa', { exact: true }).filter({ visible: true })).toHaveValue('DEF1234');
+  await expect(page.getByLabel('Veículo', { exact: true }).filter({ visible: true })).toHaveValue('Gol 2019');
+  await expect(page.getByLabel('Nome do cliente', { exact: true }).filter({ visible: true })).toHaveValue('Ana Souza');
+  await expect(page.getByLabel('Telefone com DDD', { exact: true }).filter({ visible: true })).toHaveValue('51999999998');
+  await page.getByRole('button', { name: 'Selecionar cliente e veículo', exact: true }).click();
+  await vehicleSearch.fill('ABC1D23');
+  await modal.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  await expect(modal).not.toBeVisible();
+  await expect(page.getByLabel('Placa', { exact: true }).filter({ visible: true })).toHaveValue('DEF1234');
+  await expect(page.getByLabel('Veículo', { exact: true }).filter({ visible: true })).toHaveValue('Gol 2019');
+  await expect(page.getByLabel('Nome do cliente', { exact: true }).filter({ visible: true })).toHaveValue('Ana Souza');
+  await expect(page.getByLabel('Telefone com DDD', { exact: true }).filter({ visible: true })).toHaveValue('51999999998');
+  await page.getByRole('button', { name: 'Selecionar cliente e veículo', exact: true }).click();
+  await vehicleSearch.fill('ABC1D23');
+  await modal.getByRole('button', { name: 'Fechar modal', exact: true }).click();
+  await expect(modal).not.toBeVisible();
+  await expect(page.getByLabel('Placa', { exact: true }).filter({ visible: true })).toHaveValue('DEF1234');
   await page.getByLabel('Placa', { exact: true }).filter({ visible: true }).fill('abc-1d23');
+  await expect(page.getByLabel('Placa', { exact: true }).filter({ visible: true })).toHaveValue('ABC1D23');
+  await expect(page.getByLabel('Veículo', { exact: true }).filter({ visible: true })).toHaveValue('Onix 2020');
   await expect(page.getByLabel('Nome do cliente', { exact: true }).filter({ visible: true })).toHaveValue('Ana Souza');
   await page.getByLabel('Descrição do serviço', { exact: true }).fill('Reparar pintura do para-lama.');
   await page.getByLabel('Data de entrada', { exact: true }).fill('2026-09-18');
@@ -185,6 +238,8 @@ test('cliente se cadastra, oficina vincula acesso e salva OS; portal mostra veí
   await page.getByRole('button', { name: 'Salvar ordem de serviço' }).click();
   await expect(page.getByText('Andamento do reparo', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Editar ordem', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Selecionar cliente e veículo', exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Placa', { exact: true }).filter({ visible: true })).not.toBeEditable();
   await page.getByLabel('Observação pública', { exact: true }).fill('Prazo confirmado pela oficina.');
   await page.getByRole('button', { name: 'Salvar ordem de serviço' }).click();
   await expect(page.getByText('Prazo confirmado pela oficina.', { exact: true })).toBeVisible();
@@ -246,13 +301,15 @@ test('cliente se cadastra, oficina vincula acesso e salva OS; portal mostra veí
   await expect(page.getByRole('img', { name: 'Antes do reparo', exact: true })).toBeVisible();
   expect(imageUploads).toBe(1);
   await page.getByRole('dialog').getByRole('button', { name: 'Fechar modal', exact: true }).click();
+  await page.getByRole('button', { name: 'Registrar pagamento', exact: true }).click();
+  await modal.getByLabel('Valor pago (R$)', { exact: true }).fill('500,00');
+  await modal.getByLabel('Descrição do pagamento', { exact: true }).fill('Pagamento do Onix');
+  await modal.getByRole('button', { name: 'Salvar pagamento', exact: true }).click();
+  await expect(page.getByText('Pagamento registrado na ordem e no financeiro.', { exact: true })).toBeVisible();
+  expect((await savedOrders.docs[0]!.ref.get()).data().paidCents).toBe(50000);
   await page.reload();
   await expect(page.getByText('Olá, Oficina.')).toBeVisible();
   await page.getByRole('tab', { name: /Financeiro/ }).click();
-  await page.getByRole('button', { name: 'Novo lançamento', exact: true }).click();
-  await page.getByLabel('Descrição', { exact: true }).fill('Pagamento do Onix');
-  await page.getByLabel('Valor (R$)', { exact: true }).fill('500,00');
-  await page.getByRole('button', { name: 'Salvar lançamento', exact: true }).click();
   await expect(page.getByText('Pagamento do Onix')).toBeVisible();
   await page.getByRole('tab', { name: /Conta/ }).click();
   await page.getByRole('button', { name: 'Sair da conta', exact: true }).click();
@@ -273,6 +330,7 @@ test('cliente se cadastra, oficina vincula acesso e salva OS; portal mostra veí
   await expect(page.getByText(/SEGREDO-OFICINA/)).toHaveCount(0);
   await expect(page.getByRole('tab')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Editar ordem' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Excluir ordem', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Adicionar anexo', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Salvar anexo', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Abrir foto: reparo.png', exact: true }).click();
@@ -292,6 +350,7 @@ test('cliente se cadastra, oficina vincula acesso e salva OS; portal mostra veí
   await expect(page.getByText('Em manutenção', { exact: true }).first()).toBeVisible();
   await expect(page.getByText('Gol 2019', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Salvar ordem de serviço' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Abrir ordem ABC1D23', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Abrir foto: reparo.png', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Abrir nota: nota-fiscal.pdf', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Adicionar anexo', exact: true })).toHaveCount(0);
@@ -305,13 +364,28 @@ test('cliente se cadastra, oficina vincula acesso e salva OS; portal mostra veí
   const otherEmail = `outro-cliente-${suffix}@sgo.test`, otherPassword = 'OutroCliente123!';
   const otherClient = await getAuth(backend).createUser({ email: otherEmail, password: otherPassword });
   const otherCustomerId = `outro-cliente-${suffix}`;
+  await getFirestore(backend).doc(`customers/${otherCustomerId}`).set({ name: 'Outro cliente', phone: '51999999998', ownerUid: otherClient.uid, createdBy: account.uid, createdAt: new Date(), updatedAt: new Date() });
   await getFirestore(backend).doc(`users/${otherClient.uid}`).set({ role: 'client', customerId: otherCustomerId, mustChangePassword: false, credentialsValidAfter: 0 });
   await getFirestore(backend).doc(`serviceOrders/outro-atendimento-${suffix}`).set({ ...savedOrders.docs[0]!.data(), customerId: otherCustomerId, vehicleId: 'XYZ9Z99', plate: 'XYZ9Z99', ownerUid: otherClient.uid, publicNotes: 'Atendimento de outro cliente', history: [] });
   await page.getByRole('button', { name: 'Sair da conta', exact: true }).click();
+  await expect(modal.getByText('Sair da conta?', { exact: true })).toBeVisible();
+  await modal.getByRole('button', { name: 'Continuar na conta', exact: true }).click();
+  await expect(modal).not.toBeVisible();
+  await expect(page.getByText('Meus veículos', { exact: true })).toBeVisible();
+  await expect(page.getByText('Em manutenção', { exact: true }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Sair da conta', exact: true }).click();
+  await modal.getByRole('button', { name: 'Fechar modal', exact: true }).click();
+  await expect(modal).not.toBeVisible();
+  await expect(page.getByText('Meus veículos', { exact: true })).toBeVisible();
+  await expect(page.getByText('Em manutenção', { exact: true }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Sair da conta', exact: true }).click();
+  await modal.getByRole('button', { name: 'Confirmar saída', exact: true }).click();
+  await expect(page.getByLabel('E-mail', { exact: true }).filter({ visible: true })).toBeVisible();
   await page.getByLabel('E-mail', { exact: true }).filter({ visible: true }).fill(otherEmail);
   await page.getByLabel('Senha', { exact: true }).filter({ visible: true }).fill(otherPassword);
   await page.getByRole('button', { name: 'Entrar', exact: true }).click();
   await expect(page.getByText('Meus veículos', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Abrir ordem XYZ9Z99', exact: true }).click();
   await expect(page.getByText('Atendimento de outro cliente', { exact: true })).toBeVisible();
   await expect(page.getByText('Nenhum anexo nesta ordem.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Abrir foto: reparo.png', exact: true })).toHaveCount(0);
@@ -332,6 +406,395 @@ test('conta sem claim administrativa não abre painel mesmo com role admin no pe
   await page.goto('/NovaOrdem');
   await expect(page.getByText('Acesso não liberado', { exact: true })).toBeVisible();
   await expect(page.getByRole('tab')).toHaveCount(0);
+});
+
+test('administrador cancela e confirma exclusão de ordem, preservando pagamentos e anexos', async ({ page }) => {
+  const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    return ['127.0.0.1', 'localhost'].includes(url.hostname) || ['data:', 'blob:'].includes(url.protocol) ? route.continue() : route.abort('blockedbyclient');
+  });
+  const suffix = Date.now(), email = `exclusao-admin-${suffix}@sgo.test`, password = 'ExclusaoTeste123!';
+  const account = await getAuth(backend).createUser({ email, password, displayName: 'Exclusão' });
+  const client = await getAuth(backend).createUser({ email: `exclusao-cliente-${suffix}@sgo.test`, password });
+  await getAuth(backend).setCustomUserClaims(account.uid, { admin: true });
+  const db = getFirestore(backend), customerId = `exclusao-cliente-${suffix}`, customerName = `Cliente exclusão ${suffix}`;
+  const date = new Date('2026-11-25T15:00:00Z');
+  const orders = [
+    { id: `excluir-${suffix}`, plate: 'DLE1A23', paidCents: 0 },
+    { id: `pagamento-${suffix}`, plate: 'DLP1A23', paidCents: 500 },
+    { id: `anexo-${suffix}`, plate: 'DLA1A23', paidCents: 0 },
+  ];
+  const batch = db.batch();
+  batch.set(db.doc(`customers/${customerId}`), { name: customerName, phone: '51999999999', ownerUid: client.uid, createdBy: account.uid, createdAt: date, updatedAt: date });
+  batch.set(db.doc(`users/${client.uid}`), { role: 'client', customerId, mustChangePassword: false, credentialsValidAfter: 0, createdAt: date });
+  for (const order of orders) {
+    batch.set(db.doc(`vehicles/${order.plate}`), { plate: order.plate, model: 'Veículo de teste', customerId, ownerUid: '', userId: '', createdBy: account.uid, createdAt: date, updatedAt: date });
+    batch.set(db.doc(`customerVehicles/${order.plate}`), { plate: order.plate, model: 'Veículo de teste', customerId });
+    batch.set(db.doc(`serviceOrders/${order.id}`), {
+      customerId, vehicleId: order.plate, ownerUid: '', createdBy: account.uid, vehicle: 'Veículo de teste', plate: order.plate,
+      entryDate: date, deliveryDate: null, status: 'Em manutenção', publicNotes: 'Avaliação realizada',
+      history: [{ stage: 'Em manutenção', note: 'Avaliação realizada', occurredAt: date }], totalCents: 10000, paidCents: order.paidCents, createdAt: date, updatedAt: date,
+    });
+    batch.set(db.doc(`serviceOrderInternal/${order.id}`), { customerName, phone: '51999999999', description: 'Atendimento para testar exclusão', laborCents: 8000, partsCents: 2000, internalNotes: 'Informação interna preservada nas ordens protegidas' });
+    batch.set(db.doc(`serviceOrderUpdates/${order.id}`), { orderId: order.id, customerId, createdBy: account.uid, status: 'Em manutenção', publicNotes: 'Avaliação realizada', occurredAt: date, createdAt: date });
+  }
+  const oldBillingId = `sem-financeiro-${suffix}`, oldBillingRef = db.doc(`serviceOrders/${oldBillingId}`);
+  batch.set(db.doc('vehicles/DLB1A23'), { plate: 'DLB1A23', model: 'Veículo antigo', customerId, ownerUid: '', userId: '', createdBy: account.uid, createdAt: date, updatedAt: date });
+  batch.set(oldBillingRef, { customerId, vehicleId: 'DLB1A23', ownerUid: '', createdBy: account.uid, vehicle: 'Veículo antigo', plate: 'DLB1A23', entryDate: date, deliveryDate: null, status: 'Veículo recebido', publicNotes: '', history: [], createdAt: date, updatedAt: date });
+  batch.set(db.doc(`serviceOrderInternal/${oldBillingId}`), { customerName, phone: '51999999999', description: 'Ordem anterior aos campos financeiros', laborCents: 12300, partsCents: 12300, internalNotes: 'Cadastro original' });
+  const paymentRef = db.doc(`users/${account.uid}/movements/pagamento-${suffix}`);
+  batch.set(paymentRef, { orderId: orders[1]!.id, kind: 'receita', description: 'Pagamento preservado', amountCents: 500, occurredAt: date, createdAt: date });
+  const attachmentRef = db.doc(`users/${account.uid}/orders/${orders[2]!.id}/attachments/nota`), contentRef = attachmentRef.collection('content').doc('file');
+  const invoice = Buffer.from('%PDF-1');
+  batch.set(attachmentRef, { kind: 'nota', name: 'nota.pdf', caption: 'Nota que deve ser preservada', contentType: 'application/pdf', size: invoice.length, documentPath: contentRef.path, occurredAt: date, createdAt: date });
+  batch.set(contentRef, { data: invoice });
+  await batch.commit();
+  const oldBillingBefore = (await oldBillingRef.get()).data();
+  const oldBillingInternalBefore = (await db.doc(`serviceOrderInternal/${oldBillingId}`).get()).data();
+
+  await page.goto('/');
+  await page.getByLabel('E-mail', { exact: true }).filter({ visible: true }).fill(email);
+  await page.getByLabel('Senha', { exact: true }).filter({ visible: true }).fill(password);
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click();
+  await expect(page.getByText('Olá, Exclusão.')).toBeVisible();
+  await page.getByRole('tab', { name: /Ordens/ }).click();
+  await page.getByLabel('Buscar ordem', { exact: true }).fill(customerName);
+  const removable = orders[0]!, modal = page.getByRole('dialog').filter({ visible: true });
+  await page.getByRole('button', { name: `Abrir ordem ${removable.plate}, ${customerName}`, exact: true }).click();
+  await page.getByRole('button', { name: 'Excluir ordem', exact: true }).click();
+  await expect(modal.getByText('Excluir ordem de serviço', { exact: true })).toBeVisible();
+  await modal.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  await expect(modal).not.toBeVisible();
+  for (const path of [`serviceOrders/${removable.id}`, `serviceOrderInternal/${removable.id}`, `serviceOrderUpdates/${removable.id}`]) expect((await db.doc(path).get()).exists).toBe(true);
+  await page.getByRole('button', { name: 'Excluir ordem', exact: true }).click();
+  await modal.getByRole('button', { name: 'Confirmar exclusão', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Nova ordem', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: `Abrir ordem ${removable.plate}, ${customerName}`, exact: true })).toHaveCount(0);
+  for (const path of [`serviceOrders/${removable.id}`, `serviceOrderInternal/${removable.id}`, `serviceOrderUpdates/${removable.id}`]) expect((await db.doc(path).get()).exists).toBe(true);
+  expect((await db.doc(`serviceOrders/${removable.id}`).get()).data()?.deletedBy).toBe(account.uid);
+
+  for (const order of orders.slice(1)) {
+    await page.getByRole('button', { name: `Abrir ordem ${order.plate}, ${customerName}`, exact: true }).click();
+    await page.getByRole('button', { name: 'Excluir ordem', exact: true }).click();
+    await modal.getByRole('button', { name: 'Confirmar exclusão', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Nova ordem', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: `Abrir ordem ${order.plate}, ${customerName}`, exact: true })).toHaveCount(0);
+    expect((await db.doc(`serviceOrders/${order.id}`).get()).data()?.deletedBy).toBe(account.uid);
+    for (const path of [`serviceOrders/${order.id}`, `serviceOrderInternal/${order.id}`, `serviceOrderUpdates/${order.id}`]) expect((await db.doc(path).get()).exists).toBe(true);
+    await page.reload();
+    await expect(page.getByText('Olá, Exclusão.')).toBeVisible();
+    await page.getByRole('tab', { name: /Ordens/ }).click();
+    await page.getByLabel('Buscar ordem', { exact: true }).fill(customerName);
+  }
+  await page.getByRole('button', { name: `Abrir ordem DLB1A23, ${customerName}`, exact: true }).click();
+  await page.getByRole('button', { name: 'Adicionar anexo', exact: true }).click();
+  await modal.getByRole('button', { name: 'Nota fiscal', exact: true }).click();
+  const oldBillingChooser = page.waitForEvent('filechooser');
+  await modal.getByRole('button', { name: 'Selecionar arquivo', exact: true }).click();
+  await (await oldBillingChooser).setFiles({ name: 'nota-ordem-antiga.pdf', mimeType: 'application/pdf', buffer: invoice });
+  await modal.getByLabel('Descrição do anexo', { exact: true }).fill('Nota da ordem anterior ao financeiro');
+  await modal.getByRole('button', { name: 'Salvar anexo', exact: true }).click();
+  await expect(modal).not.toBeVisible();
+  await expect(page.getByText('Anexo salvo na ordem de serviço.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Abrir nota: nota-ordem-antiga.pdf', exact: true })).toBeVisible();
+  const oldBillingAttachments = await db.collection(`users/${account.uid}/orders/${oldBillingId}/attachments`).get();
+  expect(oldBillingAttachments.size).toBe(1);
+  const oldBillingMetadata = oldBillingAttachments.docs[0]!.data();
+  expect(oldBillingMetadata.documentPath).toBe(`${oldBillingAttachments.docs[0]!.ref.path}/content/file`);
+  expect(Buffer.from((await db.doc(oldBillingMetadata.documentPath).get()).data()?.data)).toEqual(invoice);
+  expect((await oldBillingRef.get()).data()).toEqual(oldBillingBefore);
+  expect((await oldBillingRef.get()).data()).not.toHaveProperty('paidCents');
+  expect((await oldBillingRef.get()).data()).not.toHaveProperty('totalCents');
+  await page.getByRole('button', { name: 'Registrar pagamento', exact: true }).click();
+  await expect(modal.getByText(/Saldo atual: R\$\s*246,00/)).toBeVisible();
+  await modal.getByLabel('Valor pago (R$)', { exact: true }).fill('246,00');
+  await modal.getByLabel('Descrição do pagamento', { exact: true }).fill('Quitação da ordem antiga');
+  await modal.getByRole('button', { name: 'Salvar pagamento', exact: true }).click();
+  await expect(modal).not.toBeVisible();
+  await expect(page.getByText('Pagamento registrado na ordem e no financeiro.', { exact: true })).toBeVisible();
+  const oldBillingPaid = (await oldBillingRef.get()).data();
+  expect(oldBillingPaid.totalCents).toBe(24600);
+  expect(oldBillingPaid.paidCents).toBe(24600);
+  const oldBillingPayments = await db.collection(`users/${account.uid}/movements`).where('orderId', '==', oldBillingId).get();
+  expect(oldBillingPayments.size).toBe(1);
+  expect(oldBillingPayments.docs[0]!.data()).toMatchObject({ kind: 'receita', orderId: oldBillingId, amountCents: 24600 });
+  expect((await db.doc(`serviceOrderInternal/${oldBillingId}`).get()).data()).toEqual(oldBillingInternalBefore);
+  await page.getByRole('button', { name: 'Excluir ordem', exact: true }).click();
+  await modal.getByRole('button', { name: 'Confirmar exclusão', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Nova ordem', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: `Abrir ordem DLB1A23, ${customerName}`, exact: true })).toHaveCount(0);
+  expect((await oldBillingRef.get()).data()).toMatchObject({ ...oldBillingBefore, deletedBy: account.uid, updatedAt: expect.anything() });
+  expect((await db.doc(`serviceOrderInternal/${oldBillingId}`).get()).data()).toEqual(oldBillingInternalBefore);
+  expect((await oldBillingAttachments.docs[0]!.ref.get()).exists).toBe(true);
+  expect((await paymentRef.get()).data()?.amountCents).toBe(500);
+  expect((await attachmentRef.get()).exists).toBe(true);
+  expect(Buffer.from((await contentRef.get()).data()?.data)).toEqual(invoice);
+  expect((await db.doc(`customers/${customerId}`).get()).exists).toBe(true);
+  expect((await db.doc(`vehicles/${removable.plate}`).get()).exists).toBe(true);
+  await page.getByRole('tab', { name: /Financeiro/ }).click();
+  await expect(page.getByText('Pagamento preservado', { exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: /Conta/ }).click();
+  await page.getByRole('button', { name: 'Sair da conta', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirmar saída', exact: true }).click();
+  await page.getByLabel('E-mail', { exact: true }).filter({ visible: true }).fill(client.email!);
+  await page.getByLabel('Senha', { exact: true }).filter({ visible: true }).fill(password);
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click();
+  await expect(page.getByText('Meus veículos', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Abrir ordem/ })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('administrador exclui clientes e veículos com confirmação e preserva ordens e contas vinculadas', async ({ page }) => {
+  const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    return ['127.0.0.1', 'localhost'].includes(url.hostname) || ['data:', 'blob:'].includes(url.protocol) ? route.continue() : route.abort('blockedbyclient');
+  });
+  const suffix = Date.now(), password = 'ExclusaoCadastros123!';
+  const account = await getAuth(backend).createUser({ email: `delete-cadastros-${suffix}@sgo.test`, password, displayName: 'Cadastros' });
+  await getAuth(backend).setCustomUserClaims(account.uid, { admin: true });
+  const clientAccount = await getAuth(backend).createUser({ email: `delete-vinculado-${suffix}@sgo.test`, password });
+  const db = getFirestore(backend), now = new Date();
+  const freeId = `delete-free-${suffix}`, protectedId = `delete-protected-${suffix}`, linkedId = `delete-linked-${suffix}`;
+  const freeName = `Cliente livre ${suffix}`, protectedName = `Cliente com ordem ${suffix}`, linkedName = `Cliente vinculado ${suffix}`;
+  const freePlate = 'DCF1A23', protectedPlate = 'DCP1A23', orderId = `delete-reference-${suffix}`;
+  const batch = db.batch();
+  for (const [id, name, ownerUid] of [[freeId, freeName, ''], [protectedId, protectedName, ''], [linkedId, linkedName, clientAccount.uid]]) {
+    batch.set(db.doc(`customers/${id}`), { name, phone: id === freeId ? '51977776666' : '51999999999', ownerUid, createdBy: account.uid, createdAt: now, updatedAt: now });
+  }
+  for (const [plate, customerId] of [[freePlate, freeId], [protectedPlate, protectedId]]) {
+    batch.set(db.doc(`vehicles/${plate}`), { plate, model: 'Onix 2020', customerId, ownerUid: '', userId: '', createdBy: account.uid, createdAt: now, updatedAt: now });
+    batch.set(db.doc(`customerVehicles/${plate}`), { plate, model: 'Onix 2020', customerId });
+  }
+  batch.set(db.doc(`users/${clientAccount.uid}`), { role: 'client', customerId: linkedId, mustChangePassword: false, credentialsValidAfter: 0, createdAt: now });
+  batch.set(db.doc(`accessRequests/${clientAccount.uid}`), { email: clientAccount.email, linkedCustomerId: linkedId, createdAt: now });
+  batch.set(db.doc(`serviceOrders/${orderId}`), { customerId: protectedId, vehicleId: protectedPlate, ownerUid: '', createdBy: account.uid,
+    vehicle: 'Onix 2020', plate: protectedPlate, entryDate: now, deliveryDate: null, status: 'Veículo recebido', publicNotes: '', history: [], totalCents: 10000, paidCents: 0, createdAt: now, updatedAt: now });
+  batch.set(db.doc(`serviceOrderInternal/${orderId}`), { customerName: protectedName, phone: '51999999999', description: 'Ordem que preserva o cadastro', laborCents: 10000, partsCents: 0, internalNotes: '' });
+  await batch.commit();
+
+  await page.goto('/');
+  await page.getByLabel('E-mail', { exact: true }).filter({ visible: true }).fill(account.email!);
+  await page.getByLabel('Senha', { exact: true }).filter({ visible: true }).fill(password);
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click();
+  await expect(page.getByText('Olá, Cadastros.')).toBeVisible();
+  await page.getByRole('tab', { name: /Clientes/ }).click();
+  await page.getByRole('button', { name: `Abrir cliente ${freeName}`, exact: true }).click();
+  const modal = page.getByRole('dialog').filter({ visible: true });
+  await page.getByRole('button', { name: 'Excluir cliente', exact: true }).click();
+  await expect(modal.getByText(`Excluir o cadastro de ${freeName}?`, { exact: true })).toBeVisible();
+  expect((await db.doc(`customers/${freeId}`).get()).exists).toBe(true);
+  await modal.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  await page.getByRole('button', { name: `Excluir veículo ${freePlate}`, exact: true }).click();
+  await expect(modal.getByText(`Excluir o veículo ${freePlate} (Onix 2020)? Esta ação é definitiva.`, { exact: true })).toBeVisible();
+  await modal.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  await expect(modal).not.toBeVisible();
+  expect((await db.doc(`vehicles/${freePlate}`).get()).exists).toBe(true);
+  expect((await db.doc(`customerVehicles/${freePlate}`).get()).exists).toBe(true);
+  await page.getByRole('button', { name: `Excluir veículo ${freePlate}`, exact: true }).click();
+  await modal.getByRole('button', { name: 'Confirmar exclusão', exact: true }).click();
+  await expect(page.getByText('Veículo excluído.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: `Excluir veículo ${freePlate}`, exact: true })).toHaveCount(0);
+  expect((await db.doc(`vehicles/${freePlate}`).get()).exists).toBe(false);
+  expect((await db.doc(`customerVehicles/${freePlate}`).get()).exists).toBe(false);
+  expect((await db.doc(`customers/${freeId}`).get()).exists).toBe(true);
+  await page.getByRole('button', { name: 'Excluir cliente', exact: true }).click();
+  await modal.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  await expect(modal).not.toBeVisible();
+  expect((await db.doc(`customers/${freeId}`).get()).exists).toBe(true);
+  await page.getByRole('button', { name: 'Excluir cliente', exact: true }).click();
+  await modal.getByRole('button', { name: 'Confirmar exclusão', exact: true }).click();
+  await expect(page.getByText('Cliente excluído.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: `Abrir cliente ${freeName}`, exact: true })).toHaveCount(0);
+  expect((await db.doc(`customers/${freeId}`).get()).data()?.deletedBy).toBe(account.uid);
+
+  await page.getByRole('button', { name: `Abrir cliente ${protectedName}`, exact: true }).click();
+  await page.getByRole('button', { name: `Excluir veículo ${protectedPlate}`, exact: true }).click();
+  await modal.getByRole('button', { name: 'Confirmar exclusão', exact: true }).click();
+  await expect(modal.getByRole('alert')).toContainText(/ordem|ordens/i);
+  await modal.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  for (const path of [`customers/${protectedId}`, `vehicles/${protectedPlate}`, `customerVehicles/${protectedPlate}`, `serviceOrders/${orderId}`, `serviceOrderInternal/${orderId}`]) expect((await db.doc(path).get()).exists).toBe(true);
+  await page.getByRole('button', { name: 'Excluir cliente', exact: true }).click();
+  await modal.getByRole('button', { name: 'Confirmar exclusão', exact: true }).click();
+  await expect(modal).not.toBeVisible();
+  await expect(page.getByRole('button', { name: `Abrir cliente ${protectedName}`, exact: true })).toHaveCount(0);
+  expect((await db.doc(`customers/${protectedId}`).get()).data()?.deletedBy).toBe(account.uid);
+  await page.getByRole('tab', { name: /Ordens/ }).click();
+  await page.getByLabel('Buscar ordem', { exact: true }).fill(protectedName);
+  await expect(page.getByRole('button', { name: `Abrir ordem ${protectedPlate}, ${protectedName}`, exact: true })).toHaveCount(0);
+  await page.getByRole('tab', { name: /Clientes/ }).click();
+  await page.getByRole('button', { name: `Abrir cliente ${linkedName}`, exact: true }).click();
+  await page.getByRole('button', { name: 'Excluir cliente', exact: true }).click();
+  await modal.getByRole('button', { name: 'Confirmar exclusão', exact: true }).click();
+  await expect(modal).not.toBeVisible();
+  await expect(page.getByRole('button', { name: `Abrir cliente ${linkedName}`, exact: true })).toHaveCount(0);
+  expect((await db.doc(`customers/${linkedId}`).get()).data()?.deletedBy).toBe(account.uid);
+  expect((await db.doc(`users/${clientAccount.uid}`).get()).data()?.customerDeletedAt).toBeTruthy();
+  for (const path of [`customers/${linkedId}`, `users/${clientAccount.uid}`, `accessRequests/${clientAccount.uid}`]) expect((await db.doc(path).get()).exists).toBe(true);
+  expect((await getAuth(backend).getUser(clientAccount.uid)).email).toBe(clientAccount.email);
+  expect((await getAuth(backend).getUser(account.uid)).customClaims?.admin).toBe(true);
+  await page.getByRole('tab', { name: /Conta/ }).click();
+  await page.getByRole('button', { name: 'Sair da conta', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirmar saída', exact: true }).click();
+  await page.getByLabel('E-mail', { exact: true }).filter({ visible: true }).fill(clientAccount.email!);
+  await page.getByLabel('Senha', { exact: true }).filter({ visible: true }).fill(password);
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click();
+  await expect(page.getByText('Cadastro excluído', { exact: true })).toBeVisible();
+  await expect(page.getByText('Meus veículos', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Sair da conta', exact: true }).click();
+  await expect(modal.getByText('Sair da conta?', { exact: true })).toBeVisible();
+  await modal.getByRole('button', { name: 'Continuar na conta', exact: true }).click();
+  await expect(modal).not.toBeVisible();
+  await expect(page.getByText('Cadastro excluído', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Sair da conta', exact: true }).click();
+  await modal.getByRole('button', { name: 'Confirmar saída', exact: true }).click();
+  await expect(page.getByLabel('E-mail', { exact: true }).filter({ visible: true })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('administrador vincula, remove e reutiliza acessos de vários e-mails', async ({ page }) => {
+  const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    return ['127.0.0.1', 'localhost'].includes(url.hostname) || ['data:', 'blob:'].includes(url.protocol) ? route.continue() : route.abort('blockedbyclient');
+  });
+  const suffix = Date.now(), password = 'AcessosCliente123!';
+  const accounts = getAuth(backend), db = getFirestore(backend), now = new Date();
+  const administrator = await accounts.createUser({ email: `multi-admin-${suffix}@sgo.test`, password, displayName: 'Acessos' });
+  const first = await accounts.createUser({ email: `multi-first-${suffix}@sgo.test`, password });
+  const second = await accounts.createUser({ email: `multi-second-${suffix}@sgo.test`, password });
+  await accounts.setCustomUserClaims(administrator.uid, { admin: true });
+  const oldId = `multi-old-${suffix}`, newId = `multi-new-${suffix}`;
+  const oldName = `Cliente anterior ${suffix}`, newName = `Cliente atual ${suffix}`;
+  const oldPlate = 'EMA1A23', newPlate = 'EMB1A23';
+  const oldOrderId = `multi-old-order-${suffix}`, newOrderId = `multi-new-order-${suffix}`;
+  const batch = db.batch();
+  for (const account of [first, second]) batch.set(db.doc(`accessRequests/${account.uid}`), { email: account.email, createdAt: now });
+  for (const [id, name, plate, orderId] of [[oldId, oldName, oldPlate, oldOrderId], [newId, newName, newPlate, newOrderId]]) {
+    batch.set(db.doc(`customers/${id}`), { name, phone: '51999999999', ownerUid: '', createdBy: administrator.uid, createdAt: now, updatedAt: now });
+    batch.set(db.doc(`vehicles/${plate}`), { plate, model: 'Onix de demonstração', customerId: id, ownerUid: '', userId: '', createdBy: administrator.uid, createdAt: now, updatedAt: now });
+    batch.set(db.doc(`customerVehicles/${plate}`), { plate, model: 'Onix de demonstração', customerId: id });
+    batch.set(db.doc(`serviceOrders/${orderId}`), { customerId: id, vehicleId: plate, ownerUid: '', createdBy: administrator.uid,
+      vehicle: 'Onix de demonstração', plate, entryDate: now, deliveryDate: null, status: 'Em manutenção', publicNotes: id === oldId ? 'Histórico do cliente anterior' : 'Atendimento do novo cadastro',
+      history: [{ stage: 'Em manutenção', note: 'Reparo iniciado', occurredAt: now }], totalCents: 10000, paidCents: id === oldId ? 500 : 0, createdAt: now, updatedAt: now });
+    batch.set(db.doc(`serviceOrderInternal/${orderId}`), { customerName: name, phone: '51999999999', description: 'Reparo de pintura', laborCents: 10000, partsCents: 0, internalNotes: 'Histórico interno preservado' });
+  }
+  const paymentRef = db.doc(`users/${administrator.uid}/movements/multi-payment-${suffix}`);
+  batch.set(paymentRef, { orderId: oldOrderId, kind: 'receita', description: 'Pagamento do cliente anterior', amountCents: 500, occurredAt: now, createdAt: now });
+  await batch.commit();
+  const preservedRefs = [db.doc(`serviceOrders/${oldOrderId}`), db.doc(`serviceOrderInternal/${oldOrderId}`), paymentRef];
+  const preserved = await Promise.all(preservedRefs.map(async reference => (await reference.get()).data()));
+  const modal = page.getByRole('dialog').filter({ visible: true });
+  async function login(email: string) {
+    await page.goto('/');
+    await page.getByLabel('E-mail', { exact: true }).filter({ visible: true }).fill(email);
+    await page.getByLabel('Senha', { exact: true }).filter({ visible: true }).fill(password);
+    await page.getByRole('button', { name: 'Entrar', exact: true }).click();
+  }
+  async function logout(administrative = false) {
+    if (administrative) await page.getByRole('tab', { name: /Conta/ }).click();
+    await page.getByRole('button', { name: 'Sair da conta', exact: true }).click();
+    await modal.getByRole('button', { name: 'Confirmar saída', exact: true }).click();
+    await expect(page.getByLabel('E-mail', { exact: true }).filter({ visible: true })).toBeVisible();
+  }
+  async function grantAccess(email: string, additional = false, reused = false) {
+    await page.getByRole('button', { name: additional ? 'Adicionar acesso' : 'Vincular acesso', exact: true }).click();
+    await modal.getByLabel('Buscar conta por e-mail', { exact: true }).fill(email);
+    const option = modal.getByRole('button', { name: `Selecionar conta ${email}`, exact: true });
+    if (reused) await expect(option.getByText('Disponível após exclusão do cliente anterior.', { exact: true })).toBeVisible();
+    await option.click();
+    await modal.getByRole('button', { name: 'Liberar acesso', exact: true }).click();
+    await expect(modal).not.toBeVisible();
+    await expect(page.getByText(email, { exact: true })).toBeVisible();
+  }
+
+  await login(administrator.email!);
+  await expect(page.getByText('Olá, Acessos.', { exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: /Clientes/ }).click();
+  await page.getByRole('button', { name: `Abrir cliente ${oldName}`, exact: true }).click();
+  await grantAccess(first.email!);
+  await grantAccess(second.email!, true);
+  await expect(page.getByText('2 acessos vinculados', { exact: true })).toBeVisible();
+  for (const account of [first, second]) {
+    await expect(page.getByText(account.email!, { exact: true })).toBeVisible();
+    expect((await db.doc(`users/${account.uid}`).get()).data()?.customerId).toBe(oldId);
+  }
+  expect((await db.doc(`customers/${oldId}`).get()).data()?.ownerUid).toBe(first.uid);
+  await logout(true);
+  for (const account of [first, second]) {
+    await login(account.email!);
+    await expect(page.getByText('Meus veículos', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: `Abrir ordem ${oldPlate}`, exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: `Abrir ordem ${newPlate}`, exact: true })).toHaveCount(0);
+    await logout();
+  }
+
+  await login(administrator.email!);
+  await expect(page.getByText('Olá, Acessos.', { exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: /Clientes/ }).click();
+  await page.getByRole('button', { name: `Abrir cliente ${oldName}`, exact: true }).click();
+  const secondProfileBefore = (await db.doc(`users/${second.uid}`).get()).data();
+  await page.getByRole('button', { name: `Remover acesso de ${first.email}`, exact: true }).click();
+  await expect(modal.getByText('Remover acesso', { exact: true })).toBeVisible();
+  await expect(modal).toContainText(first.email!);
+  await modal.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  await expect(modal).not.toBeVisible();
+  await expect(page.getByText(first.email!, { exact: true })).toBeVisible();
+  expect((await db.doc(`users/${first.uid}`).get()).data()).not.toHaveProperty('accessRevokedAt');
+  await page.getByRole('button', { name: `Remover acesso de ${first.email}`, exact: true }).click();
+  await modal.getByRole('button', { name: 'Confirmar remoção', exact: true }).click();
+  await expect(modal).not.toBeVisible();
+  await expect(page.getByText('Acesso removido.', { exact: true })).toBeVisible();
+  await expect(page.getByText(first.email!, { exact: true })).toHaveCount(0);
+  await expect(page.getByText(second.email!, { exact: true })).toBeVisible();
+  expect((await db.doc(`users/${first.uid}`).get()).data()).toMatchObject({ customerId: oldId, accessRevokedBy: administrator.uid, accessRevokedAt: expect.anything() });
+  expect((await db.doc(`users/${second.uid}`).get()).data()).toEqual(secondProfileBefore);
+  expect((await db.doc(`customers/${oldId}`).get()).data()).not.toHaveProperty('deletedAt');
+  for (const [index, reference] of preservedRefs.entries()) expect((await reference.get()).data()).toEqual(preserved[index]);
+  await logout(true);
+  await login(first.email!);
+  await expect(page.getByText('Acesso removido', { exact: true })).toBeVisible();
+  await expect(page.getByText('Meus veículos', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: `Abrir ordem ${oldPlate}`, exact: true })).toHaveCount(0);
+  await logout();
+  await login(second.email!);
+  await expect(page.getByRole('button', { name: `Abrir ordem ${oldPlate}`, exact: true })).toBeVisible();
+  await logout();
+  await login(administrator.email!);
+  await expect(page.getByText('Olá, Acessos.', { exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: /Clientes/ }).click();
+  await page.getByRole('button', { name: `Abrir cliente ${oldName}`, exact: true }).click();
+  await grantAccess(first.email!, true);
+  expect((await db.doc(`users/${first.uid}`).get()).data()).not.toHaveProperty('accessRevokedAt');
+  expect((await db.doc(`users/${first.uid}`).get()).data()).not.toHaveProperty('accessRevokedBy');
+  await expect(page.getByText('2 acessos vinculados', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Excluir cliente', exact: true }).click();
+  await modal.getByRole('button', { name: 'Confirmar exclusão', exact: true }).click();
+  await expect(modal).not.toBeVisible();
+  await expect(page.getByRole('button', { name: `Abrir cliente ${oldName}`, exact: true })).toHaveCount(0);
+  for (const account of [first, second]) expect((await db.doc(`users/${account.uid}`).get()).data()?.customerDeletedAt).toBeTruthy();
+  await page.getByRole('button', { name: `Abrir cliente ${newName}`, exact: true }).click();
+  await grantAccess(first.email!, false, true);
+  expect((await db.doc(`users/${first.uid}`).get()).data()).toMatchObject({ role: 'client', customerId: newId, mustChangePassword: false });
+  expect((await db.doc(`users/${first.uid}`).get()).data()).not.toHaveProperty('customerDeletedAt');
+  expect((await db.doc(`accessRequests/${first.uid}`).get()).data()).toMatchObject({ email: first.email, linkedCustomerId: newId });
+  expect((await db.doc(`users/${second.uid}`).get()).data()).toMatchObject({ customerId: oldId, customerDeletedAt: expect.anything() });
+  for (const [index, reference] of preservedRefs.entries()) expect((await reference.get()).data()).toEqual(preserved[index]);
+  expect((await accounts.getUser(first.uid)).email).toBe(first.email);
+  expect((await accounts.getUser(first.uid)).customClaims?.admin).not.toBe(true);
+  await logout(true);
+  await login(first.email!);
+  await expect(page.getByText('Meus veículos', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: `Abrir ordem ${oldPlate}`, exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: `Abrir ordem ${newPlate}`, exact: true }).click();
+  await expect(page.getByText('Atendimento do novo cadastro', { exact: true })).toBeVisible();
+  await expect(page.getByText('Histórico do cliente anterior', { exact: true })).toHaveCount(0);
+  await logout();
+  await login(second.email!);
+  await expect(page.getByText('Cadastro excluído', { exact: true })).toBeVisible();
+  await expect(page.getByText('Meus veículos', { exact: true })).toHaveCount(0);
+  expect(errors).toEqual([]);
 });
 
 test('falha ao salvar cliente identifica o Firestore e o caminho sem expor detalhes sensíveis', async ({ page }) => {

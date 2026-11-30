@@ -1,6 +1,7 @@
 import { Linking, Platform } from 'react-native';
-import { Bytes, collection, doc, getDoc, serverTimestamp, setDoc, Timestamp, writeBatch } from 'firebase/firestore';
+import { Bytes, collection, doc, getDoc, serverTimestamp, Timestamp, writeBatch } from 'firebase/firestore';
 import { getDownloadURL, ref } from 'firebase/storage';
+import { File, Paths } from 'expo-file-system';
 import { firebase } from '../config/firebase';
 import { requireText } from '../utils/domain';
 import type { Attachment } from '../types';
@@ -26,30 +27,35 @@ export async function uploadAttachment(uid: string, orderId: string, kind: 'foto
   if (kind === 'foto' && !process.env.EXPO_PUBLIC_IMGBB_API_KEY?.trim()) throw new Error('Configure a chave do ImgBB para enviar fotos.');
   const [order, legacyOrder] = await Promise.all([getDoc(doc(db, 'serviceOrders', orderId)), getDoc(doc(db, 'users', uid, 'orders', orderId))]);
   if (!order.exists() && !legacyOrder.exists()) throw new Error('A ordem de serviço não foi encontrada.');
-  const response = await fetch(file.uri);
-  const blob = await response.blob();
+  if (order.data()?.deletedAt) throw new Error('Esta ordem foi excluída e não pode receber anexos.');
+  const customerId = order.data()?.customerId ?? legacyOrder.data()?.customerId;
+  if (customerId && (await getDoc(doc(db, 'customers', customerId))).data()?.deletedAt) throw new Error('O cliente desta ordem foi excluído.');
+  // Expo aceita Blob/File no multipart; o objeto antigo { uri, name, type } não é suportado.
+  const blob = Platform.OS === 'web'
+    ? await (await fetch(file.uri)).blob()
+    : new File(file.uri);
   try {
     if (kind === 'nota' && blob.size > MAX_NOTE_SIZE) throw new Error('A nota fiscal deve ter até 750 KB. Reduza o arquivo e tente novamente.');
     if (!blob.size || blob.size > MAX_FILE_SIZE) throw new Error('O arquivo está vazio ou excede 5 MB.');
     const attachmentRef = doc(collection(db, 'users', uid, 'orders', orderId, 'attachments'));
     const metadata = { kind, name, caption: cleanCaption, contentType: file.contentType, size: blob.size, occurredAt, createdAt: serverTimestamp() };
+    const batch = writeBatch(db);
+    // As regras conferem novamente a ordem e o cliente ao confirmar o lote.
+    if (order.exists() && order.data().paidCents === 0) batch.update(order.ref, { updatedAt: serverTimestamp() });
     if (kind === 'foto') {
       const body = new FormData();
-      if (Platform.OS === 'web') body.append('image', blob, name);
-      else body.append('image', { uri: file.uri, name, type: file.contentType } as unknown as Blob);
+      body.append('image', blob, name);
       body.append('name', attachmentRef.id);
       const imageUrl = await uploadImageToImgBB(body);
-      await setDoc(attachmentRef, { ...metadata, imageUrl });
+      batch.set(attachmentRef, { ...metadata, imageUrl });
     } else {
-      let bytes: Uint8Array;
-      if (Platform.OS === 'web') bytes = new Uint8Array(await blob.arrayBuffer());
-      else { const { File } = await import('expo-file-system'); bytes = await new File(file.uri).bytes(); }
+      const bytes = new Uint8Array(await blob.arrayBuffer());
       if (bytes.length !== blob.size) throw new Error('O arquivo mudou durante a leitura. Selecione a nota novamente.');
-      const contentRef = doc(attachmentRef, 'content', 'file'), batch = writeBatch(db);
+      const contentRef = doc(attachmentRef, 'content', 'file');
       batch.set(attachmentRef, { ...metadata, documentPath: contentRef.path });
       batch.set(contentRef, { data: Bytes.fromUint8Array(bytes) });
-      await batch.commit();
     }
+    await batch.commit();
   } finally { (blob as Blob & { close?: () => void }).close?.(); }
 }
 export async function attachmentUrl(attachment: Attachment): Promise<string> {
@@ -89,7 +95,6 @@ export async function openAttachmentDocument(attachment: Attachment): Promise<vo
     link.href = url; link.download = attachment.name; document.body.appendChild(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } else {
-    const { File, Paths } = await import('expo-file-system');
     const Sharing = await import('expo-sharing');
     if (!await Sharing.isAvailableAsync()) throw new Error('Este aparelho não permite abrir ou compartilhar o documento.');
     checkSession();

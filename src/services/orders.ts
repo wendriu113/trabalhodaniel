@@ -24,18 +24,36 @@ export async function saveOrder(uid: string, input: OrderInput, id: string, edit
   await runTransaction(db, async tx => {
     const [existing, customer, vehicle] = await Promise.all([tx.get(ref), tx.get(doc(db, 'customers', input.customerId)), tx.get(doc(db, 'vehicles', input.vehicleId))]);
     if (!customer.exists() || !vehicle.exists() || vehicle.data().customerId !== input.customerId) throw new Error('Cadastre o cliente e associe o veículo antes de salvar.');
+    if (customer.data().deletedAt) throw new Error('O cadastro deste cliente foi excluído.');
+    if (existing.data()?.deletedAt) throw new Error('Esta ordem foi excluída.');
     if (editing && !existing.exists()) throw new Error('Ordem não encontrada.');
     if (!editing && existing.exists()) return; // Stable ID makes retries idempotent.
     if (editing) {
       if (publicData.totalCents < (existing.data()?.paidCents || 0)) throw new Error('O total não pode ser menor que o valor já pago.');
       tx.update(ref, { ...publicData, updatedAt: serverTimestamp() });
-    } else tx.set(ref, { ...publicData, paidCents: 0, ownerUid: customer.data().ownerUid || '', createdBy: uid, status: 'Veículo recebido', history: [], createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+    } else {
+      tx.set(ref, { ...publicData, paidCents: 0, ownerUid: customer.data().ownerUid || '', createdBy: uid, status: 'Veículo recebido', history: [], createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+      // Coordena a criação com a exclusão de clientes e veículos.
+      if (customer.data().ownerUid === '') tx.update(customer.ref, { updatedAt: serverTimestamp() });
+      const data = vehicle.data();
+      if (!('provisioningUid' in data) && typeof data.ownerUid === 'string' && data.userId === data.ownerUid) tx.update(vehicle.ref, { updatedAt: serverTimestamp() });
+    }
     tx.set(doc(db, 'serviceOrderInternal', id), internal);
   });
   return id;
 }
 export const createOrder = (uid: string, input: OrderInput, id: string) => saveOrder(uid, input, id);
 export const newOrderId = (_uid: string) => doc(collection(firebase().db, 'serviceOrders')).id;
+export async function deleteOrder(uid: string, id: string) {
+  await requireAdmin(uid);
+  const db = firebase().db, ref = doc(db, 'serviceOrders', id);
+  await runTransaction(db, async tx => {
+    const order = await tx.get(ref);
+    if (!order.exists()) throw new Error('A ordem não foi encontrada.');
+    if (order.data().deletedAt) return;
+    tx.update(ref, { deletedAt: serverTimestamp(), deletedBy: uid, updatedAt: serverTimestamp() });
+  });
+}
 export async function advanceOrder(uid: string, id: string, expectedStatus: Stage, note: string, date: Date, selected?: Stage) {
   await requireAdmin(uid);
   const db = firebase().db, ref = doc(db, 'serviceOrders', id);
@@ -43,7 +61,9 @@ export async function advanceOrder(uid: string, id: string, expectedStatus: Stag
   await runTransaction(db, async tx => {
     const snapshot = await tx.get(ref);
     if (!snapshot.exists()) throw new Error('A ordem não foi encontrada.');
+    if (snapshot.data().deletedAt) throw new Error('Esta ordem foi excluída.');
     const current = snapshot.data() as ServiceOrder;
+    if ((await tx.get(doc(db, 'customers', current.customerId))).data()?.deletedAt) throw new Error('O cadastro deste cliente foi excluído.');
     if (current.status !== expectedStatus) throw new Error('Esta ordem foi atualizada. Feche o modal e confira a etapa atual.');
     const status = selected ?? nextStage(current.status);
     if (!status) throw new Error('Selecione o status.');
@@ -65,15 +85,37 @@ export const newMovementId = (uid: string) => doc(collection(firebase().db, 'use
 export async function registerOrderPayment(uid: string, orderId: string, movementId: string, description: string, amountCents: number, date: Date) {
   await requireAdmin(uid);
   if (!Number.isInteger(amountCents) || amountCents <= 0) throw new Error('Informe um valor de pagamento maior que zero.');
+  if (!Number.isFinite(date.getTime())) throw new Error('Informe uma data válida para o pagamento.');
   const db = firebase().db, orderRef = doc(db, 'serviceOrders', orderId), movementRef = doc(db, 'users', uid, 'movements', movementId);
   const cleanDescription = requireText(description, 'Descrição', 3, 200);
   await runTransaction(db, async tx => {
     const [order, movement] = await Promise.all([tx.get(orderRef), tx.get(movementRef)]);
     if (!order.exists()) throw new Error('A ordem não foi encontrada.');
-    if (movement.exists()) return;
-    const current = order.data() as ServiceOrder, paidCents = (current.paidCents || 0) + amountCents;
-    if (paidCents > current.totalCents) throw new Error('O pagamento não pode ser maior que o saldo da ordem.');
-    tx.update(orderRef, { paidCents, updatedAt: serverTimestamp() });
+    if (order.data().deletedAt) throw new Error('Esta ordem foi excluída.');
+    if ((await tx.get(doc(db, 'customers', order.data().customerId))).data()?.deletedAt) throw new Error('O cadastro deste cliente foi excluído.');
+    if (movement.exists()) {
+      const recorded = movement.data();
+      if (recorded.kind !== 'receita' || recorded.orderId !== orderId || recorded.amountCents !== amountCents) throw new Error('Este envio já registrou outro pagamento. Feche o formulário e confira o histórico antes de continuar.');
+      return;
+    }
+    const current = order.data() as ServiceOrder;
+    let totalCents = current.totalCents;
+    if (totalCents == null) {
+      const internal = await tx.get(doc(db, 'serviceOrderInternal', orderId));
+      const { laborCents, partsCents } = internal.data() ?? {};
+      for (const value of [laborCents, partsCents]) {
+        if (!Number.isInteger(value) || value < 0 || value > 100000000) throw new Error('Revise o orçamento desta ordem antes de registrar o pagamento.');
+      }
+      totalCents = laborCents + partsCents;
+    }
+    const previousPaidCents = current.paidCents ?? 0;
+    for (const value of [totalCents, previousPaidCents]) {
+      if (!Number.isInteger(value) || value < 0 || value > 100000000) throw new Error('Revise os valores de cobrança desta ordem antes de registrar o pagamento.');
+    }
+    const paidCents = previousPaidCents + amountCents;
+    if (paidCents > totalCents) throw new Error('O pagamento não pode ser maior que o saldo da ordem.');
+    // Completa a cobrança de ordens antigas no mesmo commit da receita, preservando o valor já pago.
+    tx.update(orderRef, { totalCents, paidCents, updatedAt: serverTimestamp() });
     tx.set(movementRef, { kind: 'receita', orderId, description: cleanDescription, amountCents, occurredAt: Timestamp.fromDate(date), createdAt: serverTimestamp() });
   });
 }

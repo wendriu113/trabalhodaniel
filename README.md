@@ -152,6 +152,69 @@ Auth e índices só precisam de publicação separada quando forem alterados.
 A validação e o estado da publicação desta execução constam em
 `docs/VALIDACAO.md`; os passos acima não afirmam que já foram executados.
 
+## Pagamentos de ordens antigas
+
+Ao registrar um pagamento, uma ordem sem `totalCents` recebe o total calculado
+da mão de obra e dos materiais já salvos em `serviceOrderInternal`. O valor
+anterior de `paidCents` é preservado; em registros antigos sem esse campo, começa
+em zero. Total, valor pago e receita são salvos na mesma transação. Repetir o
+mesmo envio não duplica a receita. Orçamentos inválidos exigem revisão antes da
+gravação; as regras e permissões administrativas permanecem aplicadas.
+
+## Exclusão administrativa de ordens
+
+Nos detalhes da OS, **Excluir ordem** abre a confirmação com **Cancelar** e
+**Confirmar exclusão**. Somente contas com a custom claim `admin: true` podem
+excluir. O serviço confere a sessão e marca `serviceOrders/{id}` com
+`deletedAt`, `deletedBy` e `updatedAt` na mesma transação. A ordem sai das listas
+administrativas e do portal do cliente, e o painel retorna à lista após a
+confirmação do Firestore. Repetir a exclusão não altera a marca original.
+
+Essa exclusão lógica também permite retirar ordens com pagamentos, fotos, notas
+ou cópia de um original legado. Os documentos públicos e internos, atualizações,
+anexos e originais permanecem no banco; pagamentos registrados continuam no
+financeiro. A ordem excluída não aceita edição, andamento, pagamentos ou anexos
+novos. Ordens existentes somente no formato legado continuam sob o procedimento
+administrativo de migração.
+
+Para demonstrar o CRUD, use dados fictícios e confira que a ordem desaparece da
+lista e do portal sem alterar os lançamentos financeiros já registrados.
+O estado dos testes e da publicação das regras consta em `docs/VALIDACAO.md`.
+
+## Exclusão administrativa de clientes e veículos
+
+Na aba **Clientes**, abra o cadastro. **Excluir cliente** solicita confirmação e
+marca `customers/{id}` com `deletedAt`, `deletedBy` e `updatedAt`. O cliente, seus
+veículos e suas ordens deixam as listas ativas, inclusive quando há conta
+vinculada ou atendimentos anteriores. Os perfis relacionados recebem
+`customerDeletedAt` na mesma transação, suspendendo o acesso ao portal. Contas
+do Authentication, UIDs, solicitações de acesso, veículos, ordens, anexos,
+histórico e lançamentos financeiros são preservados. O cadastro excluído não
+aceita novas ordens, veículos ou vinculação de conta.
+
+As contas liberadas pela exclusão podem ser selecionadas pelo administrador em
+outro cadastro ativo. Elas mantêm o mesmo e-mail, UID e senha. Os atendimentos,
+anexos e lançamentos do cliente excluído permanecem associados à origem.
+
+A lixeira de cada veículo mantém a exclusão física segura de **Excluir veículo**,
+com placa e modelo na confirmação. Veículos com ordens atuais/antigas ou
+identificadores legados não são excluídos. Quando permitida, a remoção apaga
+`vehicles` e `customerVehicles` na mesma transação, preservando o cliente e sua
+conta no Authentication. **Cancelar** fecha os modais sem gravar; confirmar
+aguarda o Firestore. Somente contas com a custom claim administrativa podem
+realizar essas operações.
+
+A mudança de clientes e ordens é aditiva: documentos anteriores não são
+regravados em lote; recebem as marcas somente quando o administrador confirma a
+exclusão. Para reverter uma exclusão lógica, confira identidade e vínculos, faça
+backup e use um ambiente administrativo confiável para remover `deletedAt` e
+`deletedBy` das entidades e `customerDeletedAt` dos perfis ainda vinculados ao
+cadastro restaurado. Atualize
+`updatedAt` das entidades com `serverTimestamp`, sem mudar UIDs, titularidade ou
+lançamentos financeiros. Essa reversão não deve remover outras restrições das
+credenciais. Não há interface de restauração nem restauração automática.
+Consulte `docs/VALIDACAO.md` para testes e publicação das regras.
+
 ## Como cadastrar acesso de cliente
 
 1. O responsável entra com seu e-mail/senha e a custom claim `admin: true`.
@@ -160,7 +223,7 @@ A validação e o estado da publicação desta execução constam em
    abre seu cadastro. **Editar cliente** altera os dados e **Adicionar veículo**
    abre o formulário de placa/modelo. O SDK mantém `customers`, `vehicles` e
    `customerVehicles` sob as mesmas regras de autorização e consistência.
-2. O cliente toca em **Criar conta**, informa e-mail e uma senha de 12 a 128
+2. O cliente toca em **Criar conta**, informa e-mail e uma senha de 8 a 128
    caracteres, com letras e números, e confirma a senha. O cadastro cria apenas
    a conta no Firebase Authentication, sem perfil ou permissão administrativa.
 3. Em **Acesso não liberado**, o app registra `accessRequests/{uid}` com e-mail
@@ -170,11 +233,33 @@ A validação e o estado da publicação desta execução constam em
    **Liberar acesso**. O UID é tratado internamente. A transação cria o perfil,
    associa a conta ao cliente e marca a solicitação vinculada. O cliente passa
    a consultar apenas seus veículos e informações públicas das ordens.
+5. Para autorizar outra pessoa no mesmo cliente, use **Adicionar acesso** e
+   repita a conferência e a seleção do e-mail. A seção **Acesso ao aplicativo**
+   lista todos os e-mails vinculados. Cada pessoa usa sua própria conta.
+6. Depois de excluir o cadastro anterior ou remover individualmente seu acesso,
+   selecione a mesma conta no novo cliente e confirme **Liberar acesso**.
+   A transação altera `customerId` no
+   perfil e `linkedCustomerId` na solicitação, remove as marcas de suspensão e
+   preserva UID, senha, datas e estado das credenciais. O acesso passa a seguir
+   o novo cadastro, mantendo o histórico do anterior na origem.
+7. Para retirar somente um e-mail, toque em **Remover** ao lado dele. O modal
+   identifica a conta e oferece **Cancelar** e **Confirmar remoção**. A conta
+   continua no Authentication, mas perde acesso aos veículos, ordens e anexos
+   daquele cliente. O cliente, seu histórico e os demais e-mails são preservados.
+   O perfil recebe `accessRevokedAt` e `accessRevokedBy`; `ownerUid` permanece
+   como referência histórica, sem mudar a titularidade dos registros.
+8. Para desfazer a remoção, use **Adicionar acesso** ou **Vincular acesso**,
+   confira a identidade e selecione novamente a conta. Ela pode voltar ao mesmo
+   cliente ou ser vinculada a outro cliente ativo, com a mesma senha.
 
 O UID identifica a conta; um e-mail apresentado na tela não comprova por si só
 a identidade do titular. O cadastro público não permite escolher `role`,
-`customerId` ou privilégios. Uma conta já associada ou um cliente com vínculo
-existente não são reatribuídos por esse fluxo.
+`customerId` ou privilégios. Um cliente pode ter vários e-mails autorizados,
+enquanto cada conta permanece ligada a apenas um cliente ativo. A transferência
+administrativa exige que o cadastro de origem tenha sido excluído ou que o acesso
+daquela conta tenha sido removido explicitamente. Uma conta ainda autorizada em
+outro cliente ativo permanece protegida. As marcas de revogação são verificadas
+pelas regras do Firestore e do Storage, sem depender de esconder o e-mail na tela.
 
 O ícone de edição de cada veículo abre o modal com a placa bloqueada para edição
 e permite alterar o modelo. Placas são normalizadas para maiúsculas,
@@ -251,12 +336,12 @@ não é gravado nos documentos de anexos.
 
 | Caminho | Conteúdo e acesso |
 | --- | --- |
-| `users/{uid}` | Perfil de cliente, `customerId` e estado das credenciais. Leitura própria/admin; perfil novo criado apenas por administrador no vínculo validado pelas regras. Cliente não edita o perfil. |
-| `accessRequests/{uid}` | E-mail da conta autenticada e criação; depois, `linkedCustomerId`. Cliente cria/lê sua solicitação; admin consulta e vincula. Sem senha ou CPF. |
-| `customers/{id}` | Nome, telefone, UID principal e datas. Administradores gravam pelo SDK, sob validação das regras. Sem CPF. |
+| `users/{uid}` | Perfil de cliente, `customerId` e estado das credenciais; `customerDeletedAt` suspende o portal após exclusão do cliente, e `accessRevokedAt`/`accessRevokedBy` registram a remoção individual. Leitura própria/admin; admin cria o vínculo ou reassocia após exclusão da origem ou remoção explícita do acesso, sob validação das regras. Cliente não edita o perfil. |
+| `accessRequests/{uid}` | E-mail e data de criação imutáveis; `linkedCustomerId` acompanha o vínculo atual. Cliente cria/lê sua solicitação; admin vincula ou reassocia após exclusão da origem ou remoção explícita do acesso. A remoção individual preserva a solicitação. Sem senha ou CPF. |
+| `customers/{id}` | Nome, telefone, UID histórico do primeiro vínculo e datas; `deletedAt`/`deletedBy` registram exclusão lógica. Administradores gravam pelo SDK, sob validação das regras. Sem CPF. |
 | `vehicles/{plate}` | Modelo, `customerId` e vínculos preservados. Administradores gravam pelo SDK junto da projeção pública. |
 | `customerVehicles/{plate}` | Projeção somente com placa, modelo e `customerId`. Cliente vinculado pode ler. |
-| `serviceOrders/{id}` | Veículo, placa, vínculos, datas, status, observações públicas e histórico público. Cliente vinculado lê; admin grava. |
+| `serviceOrders/{id}` | Veículo, placa, vínculos, datas, status, observações públicas e histórico público; `deletedAt`/`deletedBy` retiram a OS das listas e do portal. Cliente vinculado lê; admin grava. |
 | `serviceOrderInternal/{id}` | Nome/telefone, descrição administrativa, orçamento e observações internas. Somente administradores. |
 | `serviceOrderUpdates/{id}` | Evento público imutável ligado à OS/cliente, autor e data. Cliente vinculado lê; admin cria. |
 | `users/{uid}/orders/{id}` | Ordens legadas preservadas, leitura administrativa até migração. |
@@ -264,8 +349,9 @@ não é gravado nos documentos de anexos.
 | `users/{uid}/orders/{id}/attachments/{attachmentId}/content/file` | Conteúdo privado `Bytes` de uma nota nova, gravado atomicamente com os metadados. Mesma autorização de leitura da OS; cliente não escreve. |
 | `users/{uid}/movements/{id}` | Financeiro legado mantido por conta administrativa. |
 
-`ownerUid` identifica o UID principal quando já vinculado; não é utilizado
-sozinho para autorizar leitura. A regra compara o `customerId` do documento com o
+`ownerUid` preserva o primeiro UID vinculado como referência histórica e não
+limita a quantidade de contas autorizadas. A regra compara o `customerId` do
+documento com o
 perfil **não editável pelo cliente**, vinculado ao UID autenticado. Isso atende
 também os perfis legados já liberados. Ordens abertas antes do vínculo
 podem ter `ownerUid` vazio e ficam corretamente associadas pelo `customerId`.
@@ -284,11 +370,30 @@ Nenhuma ordem antiga é apagada. O painel administrativo continua exibindo orden
 legadas e seus anexos, em modo de consulta até a associação segura.
 
 A adaptação Spark é aditiva: clientes, veículos, perfis, vínculos e arquivos
-existentes são preservados. Novas solicitações de acesso não substituem perfis
-antigos nem alteram o titular de um cadastro. O painel recusa reatribuições e
-perfis antigos bloqueados; sua revisão exige conferência de identidade e backup
-em ambiente administrativo confiável. Não marque `mustChangePassword: false`
-apenas para contornar uma falha de acesso.
+existentes são preservados, sem migração em lote para os acessos adicionais ou
+para a remoção individual de acesso.
+Perfis antigos válidos mantêm seus campos e credenciais ao serem reassociados
+após a exclusão da origem ou a remoção explícita do acesso. Perfis administrativos
+e perfis de cliente com
+`mustChangePassword` verdadeiro ou ausente continuam exigindo revisão em
+ambiente confiável. Não marque `mustChangePassword: false` apenas para contornar
+uma falha de acesso.
+
+Antes de reatribuir uma conta, preserve um backup de `users/{uid}`,
+`accessRequests/{uid}` e dos metadados dos cadastros envolvidos. Para desfazer
+uma associação incorreta, suspenda o acesso, confira a identidade e os vínculos
+atuais e revise o backup em ambiente administrativo confiável, preservando
+alterações posteriores. Se a origem tiver sido excluída, uma reversão para ela
+deve manter o perfil suspenso. Não reabra o cadastro nem remova as restrições de
+credenciais automaticamente. Ordens, notas internas, anexos e lançamentos
+financeiros permanecem na origem e não são copiados para o novo cliente.
+
+Regras anteriores que não verificam `accessRevokedAt` podem reabrir o acesso de
+uma conta removida, mesmo se a marca continuar no perfil. Para reverter somente
+a interface, preserve as verificações de revogação nas regras Firestore e
+Storage; não republique uma versão anterior sem adaptá-las. Para desfazer uma
+remoção individual, prefira o fluxo completo de **Adicionar acesso** ou
+**Vincular acesso**, com identidade conferida, em vez de apagar marcas isoladas.
 
 Cadastre clientes e veículos e crie um mapeamento **revisado manualmente**:
 

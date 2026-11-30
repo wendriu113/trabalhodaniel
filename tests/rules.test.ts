@@ -31,9 +31,9 @@ function vehicleBatch(db: ReturnType<typeof admin>, data: { plate: string; model
   batch.set(doc(db, 'customerVehicles', data.plate), { plate: data.plate, model: data.model, customerId: data.customerId });
   return batch;
 }
-function bindingBatch(db: ReturnType<typeof admin>, uid = 'new-client', profile: Record<string, unknown> = clientProfile(), requestChanges = { linkedCustomerId: 'new' }) {
+function bindingBatch(db: ReturnType<typeof admin>, uid = 'new-client', profile: Record<string, unknown> = clientProfile(), requestChanges = { linkedCustomerId: 'new' }, customerChanges: Record<string, unknown> = { ownerUid: uid }) {
   const batch = writeBatch(db);
-  batch.update(doc(db, 'customers/new'), { ownerUid: uid, updatedAt: serverTimestamp() });
+  batch.update(doc(db, 'customers/new'), { ...customerChanges, updatedAt: serverTimestamp() });
   batch.set(doc(db, 'users', uid), profile);
   batch.update(doc(db, 'accessRequests', uid), requestChanges);
   return batch;
@@ -69,6 +69,101 @@ test('administrador cria com transação (inclui leitura de documento inexistent
   await assertSucceeds(updateDoc(ref, { publicNotes: 'Previsão confirmada', updatedAt: serverTimestamp() }));
   await assertSucceeds(updateDoc(doc(db, 'serviceOrderInternal/os1'), { internalNotes: 'Somente oficina' }));
   await assertSucceeds(getDocs(collection(db, 'serviceOrders')));
+});
+
+test('administrador exclui OS logicamente sem apagar dados internos ou histórico', async () => {
+  const db = admin(), orderRef = doc(db, 'serviceOrders/os1'), privateRef = doc(db, 'serviceOrderInternal/os1');
+  const eventRef = doc(db, 'serviceOrderUpdates/update1');
+  const create = writeBatch(db);
+  create.set(orderRef, publicOrder()); create.set(privateRef, internal);
+  create.set(eventRef, { orderId: 'os1', customerId: 'c1', createdBy: 'admin', status: 'Veículo recebido', publicNotes: 'Recebido para reparo', occurredAt: date, createdAt: serverTimestamp() });
+  await create.commit();
+  await assertFails(deleteDoc(orderRef));
+  await assertFails(deleteDoc(privateRef));
+  await assertFails(deleteDoc(eventRef));
+  const before = (await getDoc(orderRef)).data()!;
+  const privateBefore = (await getDoc(privateRef)).data(), eventBefore = (await getDoc(eventRef)).data();
+  await assertSucceeds(updateDoc(orderRef, { deletedAt: serverTimestamp(), deletedBy: 'admin', updatedAt: serverTimestamp() }));
+  const deleted = (await getDoc(orderRef)).data()!;
+  assert.equal(deleted.deletedBy, 'admin');
+  assert.ok(deleted.deletedAt instanceof Timestamp);
+  for (const [key, value] of Object.entries(before)) if (key !== 'updatedAt') assert.deepEqual(deleted[key], value);
+  assert.deepEqual((await getDoc(privateRef)).data(), privateBefore);
+  assert.deepEqual((await getDoc(eventRef)).data(), eventBefore);
+  assert.equal((await getDoc(doc(db, 'customers/c1'))).exists(), true);
+  assert.equal((await getDoc(doc(db, 'vehicles/ABC1D23'))).exists(), true);
+});
+
+test('cliente, visitante e papel admin no documento não autorizam exclusão da OS', async () => {
+  const db = admin(), create = writeBatch(db);
+  create.set(doc(db, 'serviceOrders/os1'), publicOrder());
+  create.set(doc(db, 'serviceOrderInternal/os1'), internal);
+  await create.commit();
+  await env.withSecurityRulesDisabled(context => setDoc(doc(context.firestore(), 'users/impostor'), { role: 'admin' }));
+  for (const actor of [env.authenticatedContext('alice').firestore(), env.authenticatedContext('bob').firestore(), env.authenticatedContext('impostor').firestore(), env.unauthenticatedContext().firestore()]) {
+    await assertFails(updateDoc(doc(actor, 'serviceOrders/os1'), { deletedAt: serverTimestamp(), deletedBy: 'admin', updatedAt: serverTimestamp() }));
+    const remove = writeBatch(actor);
+    remove.delete(doc(actor, 'serviceOrders/os1')); remove.delete(doc(actor, 'serviceOrderInternal/os1'));
+    await assertFails(remove.commit());
+    await assertFails(deleteDoc(doc(actor, 'serviceOrders/os1')));
+  }
+  assert.equal((await getDoc(doc(db, 'serviceOrders/os1'))).exists(), true);
+});
+
+test('exclusão lógica aceita OS com pagamentos e cópias migradas preservando os dados', async () => {
+  const db = admin();
+  for (const id of ['paid', 'migrated']) {
+    const create = writeBatch(db);
+    create.set(doc(db, 'serviceOrders', id), publicOrder());
+    create.set(doc(db, 'serviceOrderInternal', id), internal);
+    await create.commit();
+  }
+  await updateDoc(doc(db, 'serviceOrders/paid'), { paidCents: 100, updatedAt: serverTimestamp() });
+  await env.withSecurityRulesDisabled(context => setDoc(doc(context.firestore(), 'users/admin/orders/migrated'), internal));
+  for (const id of ['paid', 'migrated']) {
+    const remove = writeBatch(db);
+    remove.delete(doc(db, 'serviceOrders', id)); remove.delete(doc(db, 'serviceOrderInternal', id));
+    await assertFails(remove.commit());
+    const before = (await getDoc(doc(db, 'serviceOrders', id))).data()!;
+    await assertSucceeds(updateDoc(doc(db, 'serviceOrders', id), { deletedAt: serverTimestamp(), deletedBy: 'admin', updatedAt: serverTimestamp() }));
+    const archived = (await getDoc(doc(db, 'serviceOrders', id))).data()!;
+    assert.equal(archived.deletedBy, 'admin');
+    for (const [key, value] of Object.entries(before)) if (key !== 'updatedAt') assert.deepEqual(archived[key], value);
+    assert.equal((await getDoc(doc(db, 'serviceOrders', id))).exists(), true);
+    assert.equal((await getDoc(doc(db, 'serviceOrderInternal', id))).exists(), true);
+  }
+  assert.equal((await getDoc(doc(db, 'users/admin/orders/migrated'))).exists(), true);
+});
+
+test('remover uma OS não autoriza excluir o histórico de outra ordem', async () => {
+  const db = admin(), create = writeBatch(db);
+  for (const id of ['os1', 'other']) {
+    create.set(doc(db, 'serviceOrders', id), publicOrder());
+    create.set(doc(db, 'serviceOrderInternal', id), internal);
+  }
+  create.set(doc(db, 'serviceOrderUpdates/other'), { orderId: 'other', customerId: 'c1', createdBy: 'admin', status: 'Veículo recebido', publicNotes: 'Recebido para reparo', occurredAt: date, createdAt: serverTimestamp() });
+  await create.commit();
+  const remove = writeBatch(db);
+  remove.delete(doc(db, 'serviceOrders/os1')); remove.delete(doc(db, 'serviceOrderInternal/os1')); remove.delete(doc(db, 'serviceOrderUpdates/other'));
+  await assertFails(remove.commit());
+  assert.equal((await getDoc(doc(db, 'serviceOrderUpdates/other'))).exists(), true);
+});
+
+test('consulta global de anexos é administrativa e anexar não pode acompanhar a exclusão do pai', async () => {
+  const db = admin(), create = writeBatch(db);
+  create.set(doc(db, 'serviceOrders/os1'), publicOrder()); create.set(doc(db, 'serviceOrderInternal/os1'), internal);
+  await create.commit();
+  const attachment = { kind: 'foto', name: 'reparo.jpg', caption: 'Antes do reparo', imageUrl: 'https://i.ibb.co/abc/reparo.jpg', contentType: 'image/jpeg', size: 100, occurredAt: date, createdAt: serverTimestamp() };
+  await setDoc(doc(db, 'users/other-admin/orders/os1/attachments/photo'), attachment);
+  assert.equal((await assertSucceeds(getDocs(collectionGroup(db, 'attachments')))).size, 1);
+  for (const actor of [env.authenticatedContext('alice').firestore(), env.authenticatedContext('impostor').firestore(), env.unauthenticatedContext().firestore()]) {
+    await assertFails(getDocs(collectionGroup(actor, 'attachments')));
+  }
+  const removeAndUpload = writeBatch(db);
+  removeAndUpload.delete(doc(db, 'serviceOrders/os1')); removeAndUpload.delete(doc(db, 'serviceOrderInternal/os1'));
+  removeAndUpload.set(doc(db, 'users/admin/orders/os1/attachments/late-photo'), attachment);
+  await assertFails(removeAndUpload.commit());
+  assert.equal((await getDoc(doc(db, 'serviceOrders/os1'))).exists(), true);
 });
 test('cliente lê somente OS do seu vínculo; segunda placa do mesmo cliente também lê', async () => {
   await setDoc(doc(admin(), 'serviceOrders/os1'), publicOrder());
@@ -353,7 +448,6 @@ test('cadastro direto de clientes exige admin, esquema valido e autoria imutavel
     { cpf: '52998224725' }, { updatedAt: date },
   ]) await assertFails(updateDoc(path, { ...invalid, ...(Object.hasOwn(invalid, 'updatedAt') ? {} : { updatedAt: serverTimestamp() }) }));
   await assertSucceeds(getDocs(collection(db, 'customers')));
-  await assertFails(deleteDoc(path));
   for (const client of [env.authenticatedContext('alice').firestore(), env.unauthenticatedContext().firestore()]) {
     await assertFails(getDoc(doc(client, 'customers/new')));
     await assertFails(getDocs(collection(client, 'customers')));
@@ -361,6 +455,101 @@ test('cadastro direto de clientes exige admin, esquema valido e autoria imutavel
     await assertFails(updateDoc(doc(client, 'customers/new'), { name: 'Alterado', updatedAt: serverTimestamp() }));
     await assertFails(deleteDoc(doc(client, 'customers/new')));
   }
+  await assertFails(deleteDoc(path));
+});
+
+test('exclusão lógica de cliente exige claim administrativa e suspende os perfis sem apagar vínculos', async () => {
+  const db = admin();
+  await setDoc(doc(db, 'customers/new'), customer());
+  await env.withSecurityRulesDisabled(context => setDoc(doc(context.firestore(), 'users/impostor'), { role: 'admin' }));
+  for (const actor of [env.authenticatedContext('alice').firestore(), env.authenticatedContext('impostor').firestore(), env.unauthenticatedContext().firestore()]) {
+    await assertFails(deleteDoc(doc(actor, 'customers/new')));
+    await assertFails(updateDoc(doc(actor, 'customers/new'), { deletedAt: serverTimestamp(), deletedBy: 'admin', updatedAt: serverTimestamp() }));
+  }
+  await assertFails(deleteDoc(doc(db, 'customers/c1')));
+  assert.equal((await getDoc(doc(db, 'users/alice'))).data()?.customerId, 'c1');
+  await assertFails(deleteDoc(doc(db, 'customers/new')));
+  await assertSucceeds(updateDoc(doc(db, 'customers/new'), { deletedAt: serverTimestamp(), deletedBy: 'admin', updatedAt: serverTimestamp() }));
+  assert.equal((await getDoc(doc(db, 'customers/new'))).data()?.deletedBy, 'admin');
+  for (const uid of ['alice', 'aliceSecondPlate']) await assertFails(updateDoc(doc(db, 'users', uid), { customerDeletedAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(db, 'customers/c1'), { deletedAt: serverTimestamp(), deletedBy: 'admin', updatedAt: serverTimestamp() }));
+  const wrongProfile = writeBatch(db);
+  wrongProfile.update(doc(db, 'customers/c1'), { deletedAt: serverTimestamp(), deletedBy: 'admin', updatedAt: serverTimestamp() });
+  wrongProfile.update(doc(db, 'users/aliceSecondPlate'), { customerDeletedAt: serverTimestamp() });
+  await assertFails(wrongProfile.commit());
+  const before = (await getDoc(doc(db, 'users/alice'))).data()!;
+  const removeLinked = writeBatch(db);
+  removeLinked.update(doc(db, 'customers/c1'), { deletedAt: serverTimestamp(), deletedBy: 'admin', updatedAt: serverTimestamp() });
+  for (const uid of ['alice', 'aliceSecondPlate']) removeLinked.update(doc(db, 'users', uid), { customerDeletedAt: serverTimestamp() });
+  await assertSucceeds(removeLinked.commit());
+  const profile = (await getDoc(doc(db, 'users/alice'))).data()!;
+  for (const [key, value] of Object.entries(before)) assert.deepEqual(profile[key], value);
+  assert.ok(profile.customerDeletedAt instanceof Timestamp);
+  assert.equal((await getDoc(doc(db, 'customers/c1'))).data()?.ownerUid, 'alice');
+  await assertFails(updateDoc(doc(db, 'users/alice'), { customerDeletedAt: deleteField() }));
+  await assertFails(updateDoc(doc(db, 'users/alice'), { role: 'admin' }));
+  await assertFails(updateDoc(doc(db, 'customers/c1'), { deletedAt: deleteField(), deletedBy: deleteField(), updatedAt: serverTimestamp() }));
+  assert.equal((await getDoc(doc(db, 'customers/c1'))).exists(), true);
+});
+
+test('administrador exclui veículo e projeção juntos, sem permitir remoção parcial ou por cliente', async () => {
+  const db = admin();
+  await setDoc(doc(db, 'customers/new'), customer());
+  await vehicleBatch(db).commit();
+  const privateRef = doc(db, 'vehicles/DEF2G34'), publicRef = doc(db, 'customerVehicles/DEF2G34');
+  await assertFails(deleteDoc(privateRef));
+  await assertFails(deleteDoc(publicRef));
+  for (const actor of [env.authenticatedContext('alice').firestore(), env.authenticatedContext('impostor').firestore(), env.unauthenticatedContext().firestore()]) {
+    const remove = writeBatch(actor);
+    remove.delete(doc(actor, 'vehicles/DEF2G34')); remove.delete(doc(actor, 'customerVehicles/DEF2G34'));
+    await assertFails(remove.commit());
+  }
+  const otherAdmin = env.authenticatedContext('other-admin', { admin: true }).firestore();
+  const remove = writeBatch(otherAdmin);
+  remove.delete(doc(otherAdmin, 'vehicles/DEF2G34')); remove.delete(doc(otherAdmin, 'customerVehicles/DEF2G34'));
+  await assertSucceeds(remove.commit());
+  assert.equal((await getDoc(privateRef)).exists(), false);
+  assert.equal((await getDoc(publicRef)).exists(), false);
+  assert.equal((await getDoc(doc(db, 'customers/new'))).exists(), true);
+});
+
+test('exclusão administrativa preserva veículos com provisionamento ou identidade legados', async () => {
+  const db = admin();
+  await env.withSecurityRulesDisabled(async context => {
+    const seed = context.firestore();
+    for (const [plate, extra] of [['LEG1A23', { provisioningUid: 'reserved' }], ['LEG1234', { userId: 'legacy-login' }]] as const) {
+      await setDoc(doc(seed, 'vehicles', plate), { ...vehicle(plate, 'c1', 'alice'), ...extra, createdAt: date, updatedAt: date });
+      await setDoc(doc(seed, 'customerVehicles', plate), { plate, model: 'Onix', customerId: 'c1' });
+    }
+  });
+  for (const plate of ['LEG1A23', 'LEG1234']) {
+    const remove = writeBatch(db);
+    remove.delete(doc(db, 'vehicles', plate)); remove.delete(doc(db, 'customerVehicles', plate));
+    await assertFails(remove.commit());
+    assert.equal((await getDoc(doc(db, 'vehicles', plate))).exists(), true);
+    assert.equal((await getDoc(doc(db, 'customerVehicles', plate))).exists(), true);
+  }
+});
+
+test('criação não pode deixar veículo ou ordem órfãos removendo o cadastro no mesmo lote', async () => {
+  const db = admin();
+  await setDoc(doc(db, 'customers/new'), customer());
+  const createVehicleAndRemoveCustomer = vehicleBatch(db);
+  createVehicleAndRemoveCustomer.delete(doc(db, 'customers/new'));
+  await assertFails(createVehicleAndRemoveCustomer.commit());
+  await vehicleBatch(db).commit();
+  const order = { ...publicOrder(), customerId: 'new', vehicleId: 'DEF2G34', plate: 'DEF2G34', ownerUid: '' };
+  const createOrderAndRemoveCustomer = writeBatch(db);
+  createOrderAndRemoveCustomer.delete(doc(db, 'customers/new'));
+  createOrderAndRemoveCustomer.set(doc(db, 'serviceOrders/os1'), order);
+  await assertFails(createOrderAndRemoveCustomer.commit());
+  const createOrderAndRemoveVehicle = writeBatch(db);
+  createOrderAndRemoveVehicle.delete(doc(db, 'vehicles/DEF2G34'));
+  createOrderAndRemoveVehicle.delete(doc(db, 'customerVehicles/DEF2G34'));
+  createOrderAndRemoveVehicle.set(doc(db, 'serviceOrders/os1'), order);
+  await assertFails(createOrderAndRemoveVehicle.commit());
+  assert.equal((await getDoc(doc(db, 'customers/new'))).exists(), true);
+  assert.equal((await getDoc(doc(db, 'vehicles/DEF2G34'))).exists(), true);
 });
 
 test('solicitacao de acesso identifica o email do token e permanece privada e imutavel para o cliente', async () => {
@@ -391,7 +580,7 @@ test('solicitacao de acesso identifica o email do token e permanece privada e im
   await assertFails(deleteDoc(doc(admin(), 'accessRequests/new-client')));
 });
 
-test('vinculo Spark exige cliente, perfil e solicitacao na mesma transacao e nunca substitui o titular', async () => {
+test('vínculo permite várias contas com cliente, perfil e solicitação atômicos sem substituir o primeiro UID', async () => {
   const db = admin(), client = await requestAccess();
   await setDoc(doc(db, 'customers/new'), customer());
   await assertFails(updateDoc(doc(db, 'customers/new'), { ownerUid: 'new-client', updatedAt: serverTimestamp() }));
@@ -415,8 +604,17 @@ test('vinculo Spark exige cliente, perfil e solicitacao na mesma transacao e nun
   assert.equal((await getDoc(doc(client, 'accessRequests/new-client'))).data()?.email, 'new-client@example.test');
   await assertSucceeds(updateDoc(doc(db, 'customers/new'), { name: 'Cliente vinculado', updatedAt: serverTimestamp() }));
   await assertFails(updateDoc(doc(db, 'customers/new'), { ownerUid: '', updatedAt: serverTimestamp() }));
-  await requestAccess('replacement');
+  const secondClient = await requestAccess('replacement');
   await assertFails(bindingBatch(db, 'replacement').commit());
+  await assertSucceeds(bindingBatch(db, 'replacement', clientProfile(), { linkedCustomerId: 'new' }, {}).commit());
+  assert.equal((await getDoc(doc(db, 'customers/new'))).data()?.ownerUid, 'new-client');
+  await vehicleBatch(db, vehicle('DEF2G34', 'new', 'new-client')).commit();
+  await setDoc(doc(db, 'serviceOrders/shared'), { ...publicOrder(), customerId: 'new', ownerUid: 'new-client', vehicleId: 'DEF2G34', plate: 'DEF2G34' });
+  for (const actor of [client, secondClient]) {
+    await assertSucceeds(getDoc(doc(actor, 'serviceOrders/shared')));
+    await assertSucceeds(getDocs(query(collection(actor, 'customerVehicles'), where('customerId', '==', 'new'))));
+    await assertFails(getDocs(query(collection(actor, 'serviceOrders'), where('customerId', '==', 'c1'))));
+  }
   await assertFails(updateDoc(doc(db, 'accessRequests/new-client'), { linkedCustomerId: 'c2' }));
   await assertFails(updateDoc(doc(client, 'accessRequests/new-client'), { linkedCustomerId: 'c2' }));
   for (const actor of [db, client]) {
@@ -425,6 +623,147 @@ test('vinculo Spark exige cliente, perfil e solicitacao na mesma transacao e nun
     await assertFails(updateDoc(doc(actor, 'users/new-client'), { mustChangePassword: true }));
     await assertFails(deleteDoc(doc(actor, 'users/new-client')));
   }
+});
+
+test('remover acesso exige admin e auditoria atômica; só um vínculo completo pode reativar ou transferir a conta', async () => {
+  const db = admin(), client = await requestAccess();
+  const remaining = await requestAccess('remaining');
+  await setDoc(doc(db, 'customers/new'), customer());
+  await bindingBatch(db).commit();
+  await bindingBatch(db, 'remaining', clientProfile(), { linkedCustomerId: 'new' }, {}).commit();
+  await vehicleBatch(db, vehicle('DEF2G34', 'new', 'new-client')).commit();
+  await setDoc(doc(db, 'serviceOrders/os1'), { ...publicOrder(), customerId: 'new', vehicleId: 'DEF2G34', plate: 'DEF2G34' });
+  await setDoc(doc(db, 'serviceOrderInternal/os1'), internal);
+  await noteBatch(db).commit();
+  const path = 'users/admin/orders/os1/invoice', contents = new Uint8Array([1, 2]);
+  await uploadBytes(ref(env.authenticatedContext('admin', { admin: true }).storage(), path), contents, { contentType: 'application/pdf' });
+  const profileBefore = (await getDoc(doc(db, 'users/new-client'))).data();
+  const requestBefore = (await getDoc(doc(db, 'accessRequests/new-client'))).data();
+  const otherProfile = (await getDoc(doc(db, 'users/remaining'))).data();
+  const orderBefore = (await getDoc(doc(db, 'serviceOrders/os1'))).data();
+  function revoke(actor = db, changes: Record<string, unknown> = {}, touch = true) {
+    const batch = writeBatch(actor);
+    if (touch) batch.update(doc(actor, 'customers/new'), { updatedAt: serverTimestamp() });
+    batch.update(doc(actor, 'users/new-client'), { accessRevokedAt: serverTimestamp(), accessRevokedBy: 'admin', ...changes });
+    return batch;
+  }
+  await assertFails(revoke(client).commit());
+  await assertFails(revoke(remaining).commit());
+  await assertFails(revoke(env.unauthenticatedContext().firestore()).commit());
+  await assertFails(revoke(db, {}, false).commit());
+  for (const changes of [
+    { accessRevokedAt: date }, { accessRevokedBy: 'other' }, { customerId: 'c1' },
+    { role: 'admin' }, { mustChangePassword: true }, { credentialsValidAfter: 10 }, { createdAt: date },
+  ]) await assertFails(revoke(db, changes).commit());
+  const changedRequest = revoke();
+  changedRequest.update(doc(db, 'accessRequests/new-client'), { linkedCustomerId: 'c1' });
+  await assertFails(changedRequest.commit());
+  await requestAccess('forged');
+  await assertFails(bindingBatch(db, 'forged', { ...clientProfile(), accessRevokedAt: serverTimestamp(), accessRevokedBy: 'admin' }, { linkedCustomerId: 'new' }, {}).commit());
+  await env.withSecurityRulesDisabled(context => updateDoc(doc(context.firestore(), 'users/new-client'), { mustChangePassword: true }));
+  await assertFails(revoke().commit());
+  await env.withSecurityRulesDisabled(context => updateDoc(doc(context.firestore(), 'users/new-client'), { mustChangePassword: false }));
+  await assertSucceeds(revoke().commit());
+  const revoked = (await getDoc(doc(db, 'users/new-client'))).data()!;
+  const { accessRevokedAt, accessRevokedBy, ...preservedProfile } = revoked;
+  assert.ok(accessRevokedAt instanceof Timestamp); assert.equal(accessRevokedBy, 'admin');
+  assert.deepEqual(preservedProfile, profileBefore);
+  assert.deepEqual((await getDoc(doc(db, 'accessRequests/new-client'))).data(), requestBefore);
+  assert.deepEqual((await getDoc(doc(db, 'users/remaining'))).data(), otherProfile);
+  assert.equal((await getDoc(doc(db, 'customers/new'))).data()?.ownerUid, 'new-client');
+  assert.equal((await getDoc(doc(db, 'customers/new'))).data()?.deletedAt, undefined);
+  await assertSucceeds(getDoc(doc(client, 'users/new-client')));
+  await assertFails(getDoc(doc(client, 'serviceOrders/os1')));
+  await assertFails(getDocs(query(collection(client, 'serviceOrders'), where('customerId', '==', 'new'))));
+  await assertFails(getDoc(doc(client, 'customerVehicles/DEF2G34')));
+  await assertFails(getDoc(doc(client, 'users/admin/orders/os1/attachments/invoice/content/file')));
+  await assertFails(getBytes(ref(env.authenticatedContext('new-client').storage(), path)));
+  await assertSucceeds(getDoc(doc(remaining, 'serviceOrders/os1')));
+  await assertSucceeds(getDoc(doc(remaining, 'users/admin/orders/os1/attachments/invoice/content/file')));
+  await assertSucceeds(getBytes(ref(env.authenticatedContext('remaining').storage(), path)));
+  await assertFails(revoke().commit());
+  await assertFails(updateDoc(doc(client, 'users/new-client'), { accessRevokedAt: deleteField(), accessRevokedBy: deleteField() }));
+  await assertFails(updateDoc(doc(db, 'users/new-client'), { accessRevokedAt: deleteField(), accessRevokedBy: deleteField() }));
+  function regrant(customerId = 'new', changes: Record<string, unknown> = {}, clearAuthor = true) {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'customers', customerId), { updatedAt: serverTimestamp() });
+    batch.update(doc(db, 'users/new-client'), { customerId, accessRevokedAt: deleteField(), ...(clearAuthor ? { accessRevokedBy: deleteField() } : {}), ...changes });
+    batch.update(doc(db, 'accessRequests/new-client'), { linkedCustomerId: customerId });
+    return batch;
+  }
+  await assertFails(regrant('new', {}, false).commit());
+  await assertFails(regrant('new', { credentialsValidAfter: 1 }).commit());
+  await assertSucceeds(regrant().commit());
+  assert.deepEqual((await getDoc(doc(db, 'users/new-client'))).data(), profileBefore);
+  await assertSucceeds(getDoc(doc(client, 'serviceOrders/os1')));
+  await assertSucceeds(getBytes(ref(env.authenticatedContext('new-client').storage(), path)));
+  await setDoc(doc(db, 'customers/destination'), customer());
+  await vehicleBatch(db, vehicle('RAC1A23', 'destination')).commit();
+  await setDoc(doc(db, 'serviceOrders/new-access'), { ...publicOrder(), customerId: 'destination', vehicleId: 'RAC1A23', plate: 'RAC1A23' });
+  await assertFails(regrant('destination').commit());
+  await assertSucceeds(revoke().commit());
+  await assertSucceeds(regrant('destination').commit());
+  assert.deepEqual((await getDoc(doc(db, 'users/new-client'))).data(), { ...profileBefore, customerId: 'destination' });
+  assert.deepEqual((await getDoc(doc(db, 'accessRequests/new-client'))).data(), { ...requestBefore, linkedCustomerId: 'destination' });
+  await assertFails(getDoc(doc(client, 'serviceOrders/os1')));
+  await assertSucceeds(getDoc(doc(client, 'serviceOrders/new-access')));
+  await assertSucceeds(getDoc(doc(remaining, 'serviceOrders/os1')));
+  assert.deepEqual((await getDoc(doc(db, 'serviceOrders/os1'))).data(), orderBefore);
+  assert.deepEqual((await getDoc(doc(db, 'serviceOrderInternal/os1'))).data(), internal);
+});
+
+test('reutilizar conta exige origem excluída e vínculo atômico sem mudar credenciais ou liberar dados antigos', async () => {
+  const db = admin(), client = await requestAccess('moving');
+  await requestAccess('second');
+  await setDoc(doc(db, 'customers/new'), customer());
+  await setDoc(doc(db, 'customers/destination'), customer());
+  await bindingBatch(db, 'moving', clientProfile()).commit();
+  await bindingBatch(db, 'second', clientProfile(), { linkedCustomerId: 'new' }, {}).commit();
+  await vehicleBatch(db, vehicle('DEF2G34', 'new', 'moving')).commit();
+  await vehicleBatch(db, vehicle('REA1A23', 'destination')).commit();
+  await setDoc(doc(db, 'serviceOrders/reuse-old'), { ...publicOrder(), customerId: 'new', vehicleId: 'DEF2G34', plate: 'DEF2G34' });
+  await setDoc(doc(db, 'serviceOrders/reuse-new'), { ...publicOrder(), customerId: 'destination', vehicleId: 'REA1A23', plate: 'REA1A23' });
+  const profileBefore = (await getDoc(doc(db, 'users/moving'))).data();
+  const requestBefore = (await getDoc(doc(db, 'accessRequests/moving'))).data();
+  const oldOrder = (await getDoc(doc(db, 'serviceOrders/reuse-old'))).data();
+  function transfer(actor = db, changes: Record<string, unknown> = {}, part: 'both' | 'profile' | 'request' | 'untouched-target' = 'both') {
+    const batch = writeBatch(actor);
+    if (part !== 'untouched-target') batch.update(doc(actor, 'customers/destination'), { ownerUid: 'moving', updatedAt: serverTimestamp() });
+    if (part !== 'request') batch.update(doc(actor, 'users/moving'), { customerId: 'destination', customerDeletedAt: deleteField(), ...changes });
+    if (part !== 'profile') batch.update(doc(actor, 'accessRequests/moving'), { linkedCustomerId: 'destination' });
+    return batch;
+  }
+  await assertFails(transfer().commit());
+  const remove = writeBatch(db);
+  remove.update(doc(db, 'customers/new'), { deletedAt: serverTimestamp(), deletedBy: 'admin', updatedAt: serverTimestamp() });
+  for (const uid of ['moving', 'second']) remove.update(doc(db, 'users', uid), { customerDeletedAt: serverTimestamp() });
+  await remove.commit();
+  await assertFails(transfer(client).commit());
+  await assertFails(transfer(env.unauthenticatedContext().firestore()).commit());
+  for (const part of ['profile', 'request', 'untouched-target'] as const) await assertFails(transfer(db, {}, part).commit());
+  for (const changes of [
+    { role: 'admin' }, { credentialsValidAfter: 10 }, { createdAt: date },
+    { mustChangePassword: true }, { email: 'outro@example.test' }, { customerDeletedAt: serverTimestamp() },
+  ]) await assertFails(transfer(db, changes).commit());
+  const changedRequest = transfer();
+  changedRequest.update(doc(db, 'accessRequests/moving'), { email: 'outro@example.test' });
+  await assertFails(changedRequest.commit());
+  await env.withSecurityRulesDisabled(context => updateDoc(doc(context.firestore(), 'users/moving'), { mustChangePassword: true }));
+  await assertFails(transfer().commit());
+  await assertFails(transfer(db, { mustChangePassword: false }).commit());
+  await env.withSecurityRulesDisabled(context => updateDoc(doc(context.firestore(), 'users/moving'), { mustChangePassword: false }));
+  await assertSucceeds(transfer().commit());
+  assert.deepEqual((await getDoc(doc(db, 'users/moving'))).data(), { ...profileBefore, customerId: 'destination' });
+  assert.deepEqual((await getDoc(doc(db, 'accessRequests/moving'))).data(), { ...requestBefore, linkedCustomerId: 'destination' });
+  assert.equal((await getDoc(doc(db, 'customers/new'))).data()?.ownerUid, 'moving');
+  assert.deepEqual((await getDoc(doc(db, 'serviceOrders/reuse-old'))).data(), oldOrder);
+  await assertSucceeds(getDoc(doc(client, 'serviceOrders/reuse-new')));
+  await assertFails(getDoc(doc(client, 'serviceOrders/reuse-old')));
+  await assertFails(getDocs(query(collection(client, 'serviceOrders'), where('customerId', '==', 'new'))));
+  const second = env.authenticatedContext('second').firestore();
+  await assertFails(getDoc(doc(second, 'serviceOrders/reuse-old')));
+  await assertFails(getDoc(doc(second, 'serviceOrders/reuse-new')));
+  await assertFails(updateDoc(doc(db, 'users/moving'), { customerId: 'new' }));
 });
 
 test('vinculo rejeita esquema adulterado, outra conta e qualquer autoescalacao', async () => {
@@ -535,4 +874,82 @@ test('veiculo legado conserva identificadores distintos e provisioningUid sem ex
   for (const actor of [env.authenticatedContext('bob').firestore(), env.authenticatedContext('initial').firestore(), env.unauthenticatedContext().firestore()]) {
     await assertFails(getDoc(doc(actor, 'customerVehicles/LEG1234')));
   }
+});
+
+test('exclusão lógica não permite adulterar dados, reativar OS ou registrar pagamentos e anexos depois', async () => {
+  const db = admin(), orderRef = doc(db, 'serviceOrders/os1');
+  await setDoc(orderRef, publicOrder());
+  await setDoc(doc(db, 'serviceOrderInternal/os1'), internal);
+  await noteBatch(db).commit();
+  const storage = env.authenticatedContext('admin', { admin: true }).storage(), path = 'users/admin/orders/os1/invoice';
+  await uploadBytes(ref(storage, path), new Uint8Array([1, 2]), { contentType: 'application/pdf' });
+  const payment = { kind: 'receita', description: 'Pagamento preservado', amountCents: 100, orderId: 'os1', occurredAt: date, createdAt: serverTimestamp() };
+  const pay = writeBatch(db);
+  pay.update(orderRef, { paidCents: 100, updatedAt: serverTimestamp() });
+  pay.set(doc(db, 'users/admin/movements/payment'), payment);
+  await pay.commit();
+  const deletion = { deletedAt: serverTimestamp(), deletedBy: 'admin', updatedAt: serverTimestamp() };
+  for (const changes of [
+    { deletedBy: 'other' }, { deletedAt: date }, { updatedAt: date }, { deletedAt: deleteField() },
+    { paidCents: 0 }, { totalCents: 100 }, { ownerUid: 'bob' },
+  ]) {
+    await assertFails(updateDoc(orderRef, { ...deletion, ...changes }));
+  }
+  await assertFails(setDoc(doc(db, 'serviceOrders/premarked'), { ...publicOrder(), ...deletion }));
+  const movementBefore = (await getDoc(doc(db, 'users/admin/movements/payment'))).data();
+  await assertSucceeds(updateDoc(orderRef, deletion));
+  for (const changes of [
+    { publicNotes: 'Alteração indevida' }, { paidCents: 200 },
+    { deletedAt: deleteField(), deletedBy: deleteField() },
+  ]) await assertFails(updateDoc(orderRef, { ...changes, updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(db, 'serviceOrderInternal/os1'), { internalNotes: 'Alteração indevida' }));
+  await assertFails(setDoc(doc(db, 'users/admin/movements/late'), payment));
+  await assertFails(noteBatch(db, 'late').commit());
+  await assertFails(setDoc(doc(db, 'serviceOrderUpdates/late'), { orderId: 'os1', customerId: 'c1', createdBy: 'admin', status: 'Veículo recebido', publicNotes: 'Indevido', occurredAt: date, createdAt: serverTimestamp() }));
+  await assertFails(uploadBytes(ref(storage, path + '-late'), new Uint8Array([1]), { contentType: 'application/pdf' }));
+  const client = env.authenticatedContext('alice').firestore();
+  // A consulta histórica existente continua autorizada; a interface filtra a marca de exclusão.
+  await assertSucceeds(getDocs(query(collection(client, 'serviceOrders'), where('customerId', '==', 'c1'))));
+  await assertFails(getDoc(doc(client, 'users/admin/orders/os1/attachments/invoice/content/file')));
+  await assertFails(getBytes(ref(env.authenticatedContext('alice').storage(), path)));
+  assert.deepEqual((await getDoc(doc(db, 'users/admin/movements/payment'))).data(), movementBefore);
+  assert.deepEqual((await getDoc(doc(db, 'serviceOrderInternal/os1'))).data(), internal);
+  assert.equal((await getDoc(doc(db, 'users/admin/orders/os1/attachments/invoice/content/file'))).data()?.data.toUint8Array().length, 2);
+});
+
+test('cliente excluído perde acesso e não recebe veículos, ordens, vínculos ou anexos novos', async () => {
+  const db = admin();
+  await setDoc(doc(db, 'serviceOrders/os1'), publicOrder());
+  await noteBatch(db).commit();
+  await env.withSecurityRulesDisabled(context => setDoc(doc(context.firestore(), 'customerVehicles/ABC1D23'), { plate: 'ABC1D23', model: 'Onix', customerId: 'c1' }));
+  const storage = env.authenticatedContext('admin', { admin: true }).storage(), path = 'users/admin/orders/os1/invoice';
+  await uploadBytes(ref(storage, path), new Uint8Array([1, 2]), { contentType: 'application/pdf' });
+  const deletion = { deletedAt: serverTimestamp(), deletedBy: 'admin', updatedAt: serverTimestamp() };
+  await assertFails(updateDoc(doc(db, 'customers/c1'), { ...deletion, ownerUid: 'bob' }));
+  await assertFails(setDoc(doc(db, 'customers/premarked'), { ...customer(), ...deletion }));
+  await assertFails(updateDoc(doc(db, 'users/alice'), { customerDeletedAt: serverTimestamp(), role: 'admin' }));
+  const remove = writeBatch(db);
+  remove.update(doc(db, 'customers/c1'), deletion);
+  for (const uid of ['alice', 'aliceSecondPlate']) remove.update(doc(db, 'users', uid), { customerDeletedAt: serverTimestamp() });
+  await assertSucceeds(remove.commit());
+  for (const uid of ['alice', 'aliceSecondPlate']) {
+    const client = env.authenticatedContext(uid).firestore();
+    await assertFails(getDoc(doc(client, 'serviceOrders/os1')));
+    await assertFails(getDocs(query(collection(client, 'serviceOrders'), where('customerId', '==', 'c1'))));
+    await assertFails(getDoc(doc(client, 'customerVehicles/ABC1D23')));
+    await assertFails(getDoc(doc(client, 'users/admin/orders/os1/attachments/invoice/content/file')));
+    await assertFails(getBytes(ref(env.authenticatedContext(uid).storage(), path)));
+    await assertFails(updateDoc(doc(client, 'users', uid), { customerDeletedAt: deleteField() }));
+    await assertSucceeds(getDoc(doc(client, 'users', uid)));
+  }
+  await assertFails(vehicleBatch(db, vehicle('DEL1A23', 'c1', 'alice')).commit());
+  await assertFails(setDoc(doc(db, 'serviceOrders/late'), publicOrder()));
+  await assertFails(updateDoc(doc(db, 'serviceOrders/os1'), { publicNotes: 'Não pode mudar', updatedAt: serverTimestamp() }));
+  await assertFails(noteBatch(db, 'late').commit());
+  await assertFails(uploadBytes(ref(storage, path + '-late'), new Uint8Array([1]), { contentType: 'application/pdf' }));
+  await requestAccess('late-client');
+  const binding = writeBatch(db);
+  binding.set(doc(db, 'users/late-client'), clientProfile('c1'));
+  binding.update(doc(db, 'accessRequests/late-client'), { linkedCustomerId: 'c1' });
+  await assertFails(binding.commit());
 });

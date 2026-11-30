@@ -62,7 +62,8 @@ test('Spark permite cadastro e vínculo por admin, preserva duas placas e bloque
   await assert.rejects(linkCustomerAccount({ customerId: otherId, uid: client.uid }), /outro cliente/i);
   const unrelatedUid = `unrelated-${suffix}`;
   await getFirestore(backend).doc(`accessRequests/${unrelatedUid}`).set({ email: 'outro@sgo.test', createdAt: request.createdAt });
-  await assert.rejects(linkCustomerAccount({ customerId: id, uid: unrelatedUid }), /já possui.*vinculada/i);
+  await linkCustomerAccount({ customerId: id, uid: unrelatedUid });
+  assert.equal((await getFirestore(backend).doc(`users/${unrelatedUid}`).get()).data().customerId, id);
 
   const customer = (await getFirestore(backend).doc(`customers/${id}`).get()).data();
   const profile = (await getFirestore(backend).doc(`users/${client.uid}`).get()).data();

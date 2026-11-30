@@ -16,7 +16,7 @@ export function errorMessage(error: unknown): string {
     'auth/user-not-found': 'E-mail ou senha incorretos.',
     'auth/wrong-password': 'E-mail ou senha incorretos.',
     'auth/email-already-in-use': 'Este e-mail já está cadastrado. Entre na sua conta.',
-    'auth/weak-password': 'Escolha uma senha com pelo menos 12 caracteres, incluindo letras e números.',
+    'auth/weak-password': 'Escolha uma senha com pelo menos 8 caracteres, incluindo letras e números.',
     'auth/invalid-email': 'Informe um e-mail válido.',
     'auth/too-many-requests': 'Muitas tentativas. Aguarde alguns minutos e tente novamente.',
     'auth/network-request-failed': 'Não foi possível conectar. Confira sua internet e tente novamente.',

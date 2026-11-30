@@ -15,7 +15,7 @@ O fluxo principal usa Spark sem Cloud Functions. Fotos usam ImgBB; notas fiscais
 | Tema livre | Gestão de oficina de chapeamento e pintura |
 | Mínimo de 5 telas | Login, Cadastro, Home, Ordens, Detalhes, Clientes, Financeiro e Conta, além dos formulários e portal do cliente |
 | Cadastro, login e logout Firebase | `AuthContext.tsx`, `LoginScreen.tsx`, `RegisterScreen.tsx` e telas de saída; cadastro público cria somente a conta Auth |
-| Firestore com CRUD completo | Há criação, leitura e edição de clientes, veículos e ordens. Exclusão de documentos de negócio ainda não foi implementada: Delete permanece pendente |
+| Firestore com CRUD completo | Ordens e clientes oferecem criação, leitura, edição e exclusão lógica administrativa com confirmação; veículos mantêm exclusão física somente quando não possuem vínculos protegidos |
 | Imagens por API | `services/imgbb.ts` envia fotos; `services/attachments.ts` grava URL e metadados; miniatura e modal exibem a foto |
 | Pelo menos um Modal | Atualização do andamento, inclusão/visualização de anexos e confirmação de saída administrativa |
 | Pelo menos um DateTimePicker | `components/DateField.tsx` nas datas de ordens, atualizações, anexos e financeiro |
@@ -29,18 +29,28 @@ Código implementado não substitui a demonstração no Expo. A atividade pede c
 
 Prepare uma conta administrativa autorizada por custom claim e use apenas dados fictícios. Uma conta criada pelo botão público **Criar conta** não abre o painel.
 
-1. Abra **Criar conta** e demonstre a validação de senha de 12 a 128 caracteres, com letras e números, e a confirmação. Cadastre uma conta de cliente com e-mail/senha.
+1. Abra **Criar conta** e demonstre a validação de senha de 8 a 128 caracteres, com letras e números, e a confirmação. Cadastre uma conta de cliente com e-mail/senha.
 2. Mostre **Acesso não liberado**, e-mail e UID selecionáveis. Explique que `accessRequests/{uid}` registra a solicitação sem guardar a senha.
 3. Saia e entre com a conta administrativa já autorizada. Na aba **Clientes**, toque em **Novo cliente** e salve **Ana Souza** e telefone no modal. No cadastro, use **Adicionar veículo** para incluir **Chevrolet Onix 2020**, placa **ABC1D23**. Mostre a busca da lista, **Editar cliente** e o ícone de edição do veículo; a placa permanece bloqueada e o modelo pode ser alterado.
-4. Explique a conferência de identidade antes da liberação. Em **Vincular acesso**, busque a conta pelo e-mail, selecione-a e toque em **Liberar acesso**. O UID é usado internamente, sem digitação no formulário administrativo.
-5. Abra uma ordem para esse cliente/veículo. Descreva **reparo e pintura do para-lama dianteiro esquerdo**. Escolha entrada e previsão de entrega no calendário e mostre a rejeição de uma entrega anterior à entrada.
+4. Explique a conferência de identidade antes da liberação. Em **Vincular acesso**, busque a conta pelo e-mail, selecione-a e toque em **Liberar acesso**. Use **Adicionar acesso** para autorizar um segundo e-mail no mesmo cliente e mostre os dois na lista. Cada pessoa utiliza sua própria conta; o UID é usado internamente, sem digitação no formulário administrativo.
+5. Abra uma ordem para esse cliente/veículo. Use **Selecionar cliente e veículo** para buscar pelo nome do cliente, modelo ou placa; escolha uma opção e mostre o preenchimento automático de cliente, telefone, veículo e placa. Também é possível digitar a placa diretamente. Descreva **reparo e pintura do para-lama dianteiro esquerdo**. Escolha entrada e previsão de entrega no calendário e mostre a rejeição de uma entrega anterior à entrada.
 6. Informe mão de obra **1.200,00** e materiais **350,50**. Mostre o total **R$ 1.550,50**, salve e consulte os dados. Edite a ordem e confira a atualização persistida.
 7. Em **Atualizar andamento**, informe observação pública e data, confirme no modal e mostre o histórico. Explique quais informações serão visíveis ao cliente.
 8. Com a chave ImgBB configurada, envie uma foto fictícia do reparo e uma nota fiscal fictícia PDF de até 750 KiB. Confira a miniatura da foto, abra o modal e recarregue. Explique que fotos ImgBB são acessíveis por link; a nota nova fica privada no Firestore e não é enviada ao ImgBB.
 9. No Financeiro, registre receita **500,00** e despesa **100,00**. Mostre saldo **400,00** e filtro por período. Demonstre o logout administrativo com confirmação.
-10. Entre com a conta de cliente vinculada e mostre veículos, status, previsão, histórico, fotos e notas da própria OS. Abra a foto e baixe a nota no navegador. O cliente não possui botão para adicionar anexos. Orçamento, financeiro e observações internas permanecem administrativos; outra conta não pode consultar esses anexos.
+10. Entre com cada uma das contas vinculadas e mostre os mesmos veículos, status, previsão, histórico, fotos e notas do cliente. Abra a foto e baixe a nota no navegador. O cliente não possui botão para adicionar anexos. Financeiro e observações internas permanecem administrativos; contas de outro cliente não podem consultar esses anexos.
 
-O roteiro demonstra Create, Read e Update. Não apresente Delete como concluído sem implementação e validação. No celular, o calendário é o DateTimePicker nativo; no navegador, `.web.tsx` usa HTML. Execute também no Expo em Android/iOS para comprovar o comportamento nativo.
+Para demonstrar a remoção individual, volte ao cadastro administrativo e toque em **Remover** ao lado de um e-mail. Mostre **Cancelar**, depois **Confirmar remoção**. A conta permanece no Authentication com a mesma senha, mas perde acesso ao cliente; o outro e-mail continua autorizado. Cliente, ordens, anexos e financeiro permanecem preservados. Use **Adicionar acesso** ou **Vincular acesso** para reativar essa conta no mesmo cliente ou vinculá-la a outro cliente ativo, após conferir a identidade.
+
+Para demonstrar Delete, use uma ordem fictícia, inclusive com pagamento ou anexo, abra seus detalhes e toque em **Excluir ordem**. Mostre **Cancelar**, depois **Confirmar exclusão** e o retorno à lista. A transação acrescenta `deletedAt` e `deletedBy` à OS, que sai das listas e do portal. Dados internos, atualizações, fotos, notas, pagamentos e originais legados permanecem preservados; os lançamentos continuam no financeiro. A ordem excluída não aceita novas alterações. Somente a custom claim administrativa autoriza a operação. Ordens existentes apenas no formato legado seguem o procedimento de migração antes do uso desse fluxo.
+
+Também é possível demonstrar **Excluir cliente** em um cadastro fictício com conta e ordens vinculadas. A exclusão lógica marca o cliente com `deletedAt`/`deletedBy`, retira cliente, veículos e ordens das listas ativas e acrescenta `customerDeletedAt` aos perfis relacionados, suspendendo o portal. Contas do Authentication, UIDs e demais registros são preservados.
+
+Após a exclusão, abra outro cliente ativo e vincule novamente um dos mesmos e-mails. A conta mantém UID e senha, enquanto seu perfil e sua solicitação passam a apontar para o novo cadastro e a suspensão é removida. Mostre que o acesso segue o novo cliente; ordens, notas internas, anexos e financeiro do anterior continuam na origem excluída. Cada conta pode estar ligada a apenas um cliente ativo.
+
+Para demonstrar a exclusão física de um veículo, use outro cadastro fictício sem ordens nem vínculos legados: abra a lixeira com a placa e confirme **Excluir veículo**. O veículo privado e sua projeção pública são removidos juntos; veículos com vínculos protegidos continuam preservados.
+
+No celular, o calendário é o DateTimePicker nativo; no navegador, `.web.tsx` usa HTML. Execute também no Expo em Android/iOS para comprovar o comportamento nativo.
 
 ## Trechos centrais para explicar
 
@@ -48,11 +58,11 @@ Em `src/config/firebase.ts`, `initializeApp` recebe a configuração pública do
 
 Em `src/contexts/AuthContext.tsx`, `onIdTokenChanged` acompanha a sessão e as claims. `createUserWithEmailAndPassword`, `signInWithEmailAndPassword` e `signOut` executam cadastro, login e logout. Authentication gerencia a senha; o cadastro não cria perfil com `role` ou `customerId`. Rotas administrativas dependem da custom claim `admin: true`, atribuída em ambiente confiável.
 
-Em `src/services/customers.ts`, o administrador salva cliente/veículo pelo SDK. Transações preservam vínculos e mantêm a projeção pública consistente. `requestClientAccess` cria a solicitação da conta atual; `linkCustomerAccount` vincula o UID ao cliente apenas na sessão administrativa, com validação também pelas regras. E-mail ajuda a localizar a conta; a identidade deve ser conferida pela oficina.
+Em `src/services/customers.ts`, o administrador salva cliente/veículo pelo SDK. Transações preservam vínculos e mantêm a projeção pública consistente. `requestClientAccess` cria a solicitação da conta atual; `linkCustomerAccount` permite vários UIDs no mesmo cliente e transfere uma conta quando a origem foi excluída ou o acesso foi removido explicitamente, com validação também pelas regras. A transferência altera `profile.customerId` e `request.linkedCustomerId`, remove as marcas de suspensão e preserva os demais campos e credenciais. `unlinkCustomerAccount` marca `accessRevokedAt`/`accessRevokedBy` no perfil e atualiza o cliente atomicamente, bloqueando somente aquela conta nas regras Firestore/Storage. `ownerUid` mantém a referência histórica do primeiro vínculo. E-mail ajuda a localizar a conta; a identidade deve ser conferida pela oficina. `deleteCustomer` marca a exclusão e suspende os perfis relacionados atomicamente, sem apagar as contas do Authentication.
 
-Em `src/services/orders.ts`, `createOrder` usa transação e ID estável para que repetir um envio não duplique a OS. Dados públicos e internos são gravados em documentos separados. `Timestamp.fromDate` converte a data escolhida; `serverTimestamp` registra o momento da gravação.
+Em `src/services/orders.ts`, `createOrder` usa transação e ID estável para que repetir um envio não duplique a OS. Dados públicos e internos são gravados em documentos separados. `Timestamp.fromDate` converte a data escolhida; `serverTimestamp` registra o momento da gravação. `deleteOrder` acrescenta as marcas de exclusão lógica; repetir a operação preserva a marca original e não remove histórico, anexos ou financeiro.
 
-Em `src/contexts/DataContext.tsx`, `onSnapshot` mantém listas administrativas atualizadas; o retorno dos efeitos remove as assinaturas ao sair. `ClientScreen.tsx` consulta projeções públicas filtradas pelo `customerId` do perfil e reutiliza `Attachments.tsx` em cada OS, em modo de consulta. O cliente não escolhe nem edita esse vínculo. A chave por UID descarta o estado da sessão anterior.
+Em `src/contexts/DataContext.tsx`, `onSnapshot` mantém listas administrativas atualizadas; o retorno dos efeitos remove as assinaturas ao sair. `ClientScreen.tsx` consulta projeções públicas filtradas pelo `customerId` do perfil e reutiliza `Attachments.tsx` em cada OS, em modo de consulta. O cliente não escolhe nem edita esse vínculo. A chave por UID descarta o estado da sessão anterior, e a navegação reinicia o portal quando o `customerId` muda.
 
 Em `src/screens/OrderDetailScreen.tsx`, o modal guarda observação e data em estado local. Confirmar chama `advanceOrder`; a transação confere o status para detectar atualização concorrente antes de alterar o histórico.
 
@@ -71,10 +81,13 @@ Em `src/utils/domain.ts`, valores monetários são convertidos para centavos int
 ## Preservação e limites
 
 - O login usa somente e-mail/senha; a opção por placa foi removida da interface. Contas e vínculos antigos são preservados. Perfis com credencial inicial continuam bloqueados e exigem revisão da oficina; o app não remove esse bloqueio.
-- A adaptação é aditiva. Novas solicitações não substituem perfis ou titulares existentes. Troca de conta, placa ou titularidade exige revisão administrativa, identidade conferida e backup. O painel não reatribui vínculos legados.
+- A adaptação é aditiva e não exige migração em lote para vários e-mails ou para remoção individual. Uma conta só pode mudar de cliente após a exclusão da origem ou a remoção explícita de seu acesso, por ação administrativa com identidade conferida. Perfis antigos válidos preservam seus campos e credenciais. Perfis administrativos e perfis de cliente com `mustChangePassword` verdadeiro ou ausente exigem revisão em ambiente confiável e permanecem bloqueados nesse fluxo. Troca de placa ou titularidade segue sob revisão administrativa.
 - Ordens antigas continuam disponíveis à administração. O script de migração usa mapeamento conferido, simulação e backup antes de criar cópias. Originais e notas internas são preservados. Consulte o procedimento do README.
 - Antes de publicar regras novas, guarde a versão remota em arquivo privado. Republicar o backup não apaga notas novas, mas pode bloquear sua leitura. O app anterior não lê `documentPath`: reversão exige coordenar app/regras e manter os três leitores, sem ação automática sobre dados. Emuladores não comprovam a publicação remota.
-- O orçamento soma mão de obra e materiais; o financeiro registra pagamentos separadamente. Delete de documentos de negócio continua pendente.
+- O orçamento soma mão de obra e materiais; pagamentos da ordem também geram receita no financeiro. A exclusão lógica permite retirar uma ordem mesmo com pagamentos ou anexos, preservando os documentos e os lançamentos existentes.
+- A exclusão lógica é aditiva: documentos anteriores recebem `deletedAt`/`deletedBy` somente após confirmação, sem migração em lote. Excluir cliente também marca os perfis com `customerDeletedAt`. Para reverter, confira identidade e vínculos, faça backup e remova essas marcas em ambiente administrativo confiável apenas das entidades restauradas e dos perfis que ainda apontam para elas, atualizando `updatedAt` das entidades com `serverTimestamp`. Preserve UIDs, titularidade, restrições de credenciais e financeiro. Não há interface de restauração nem restauração automática.
+- Antes de reassociar uma conta, faça backup do perfil, da solicitação de acesso e dos metadados dos cadastros. Para corrigir uma associação incorreta, suspenda o acesso e confira identidade, vínculos e alterações posteriores em ambiente confiável. A reversão não reabre o cliente excluído automaticamente; se a conta voltar à origem excluída, mantenha a suspensão. Dados históricos e financeiros não são transferidos entre clientes.
+- Regras anteriores sem a verificação de `accessRevokedAt` podem reabrir acesso removido, mesmo preservando o perfil. Uma reversão apenas da interface deve manter as verificações de revogação nas regras Firestore/Storage. Para desfazer uma remoção, use o fluxo completo de **Adicionar acesso** ou **Vincular acesso**, com identidade conferida; não apague marcas isoladas.
 
 ## Dificuldades e avaliação manual
 
@@ -84,7 +97,7 @@ Explique as dificuldades efetivamente encontradas: alinhar Expo/Metro, identific
 - Confira campos com teclado aberto, fonte ampliada e leitura de erros.
 - Cancele a escolha de arquivo e confirme que nenhum anexo foi registrado.
 - Envie foto fictícia ao ImgBB, abra o modal e confira novamente após recarga.
-- Cadastre uma nota fictícia, baixe o PDF na conta de cliente e confira que outra conta não acessa o arquivo. No aparelho, valide a abertura das opções nativas e o cancelamento.
+- Cadastre uma nota fictícia, baixe o PDF nas contas autorizadas do cliente e confira que uma conta de outro cliente não acessa o arquivo. No aparelho, valide a abertura das opções nativas e o cancelamento.
 - Teste login incorreto, conta sem vínculo e perda de conexão.
 - Feche e reabra o app para verificar persistência da sessão.
 - Confira criação/edição dos documentos no Firestore e separação dos dados públicos e internos.
