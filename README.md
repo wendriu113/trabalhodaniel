@@ -87,6 +87,65 @@ node -e "const fs=require('node:fs');fs.copyFileSync('.env.example','.env',fs.co
 
 Se aparecer `EEXIST`, o `.env` já existe: revise o arquivo existente. O comando evita sobrescrevê-lo.
 
+### Como preencher o arquivo de ambiente
+
+Use o `.env.example` como modelo e preencha somente o seu `.env`. As instruções abaixo cobrem todas as variáveis do modelo. Para testar com emuladores, os seis campos Firebase podem ficar vazios; para conectar à nuvem, obtenha os valores do seu próprio projeto.
+
+#### Firebase: onde encontrar os seis campos
+
+1. Entre no [Firebase Console](https://console.firebase.google.com/) com uma conta que tenha acesso ao projeto.
+2. Selecione o projeto e abra a engrenagem → **Configurações do projeto → Geral**.
+3. Em **Seus aplicativos**, selecione o aplicativo **Web** (`</>`). Se não houver, use **Adicionar aplicativo → Web**, escolha um nome e conclua o registro. Firebase Hosting não é necessário para obter essa configuração.
+4. Em **Configuração do SDK / Firebase SDK snippet**, escolha **Config** para visualizar o objeto `firebaseConfig`.
+5. Copie os campos desse objeto para as variáveis correspondentes da tabela. Esse caminho também está descrito na [ajuda oficial do Firebase](https://support.google.com/firebase/answer/7015592/download-firebase-config-file-or-object).
+
+| Variável no `.env` | Campo do `firebaseConfig` | Como preencher |
+| --- | --- | --- |
+| `EXPO_PUBLIC_FIREBASE_API_KEY` | `apiKey` | Copie a chave do aplicativo Web. Não use chave privada, token ou credencial do Admin SDK. |
+| `EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN` | `authDomain` | Copie o domínio informado, sem acrescentar `https://` ou caminhos. |
+| `EXPO_PUBLIC_FIREBASE_PROJECT_ID` | `projectId` | Copie o ID textual do projeto; não use o nome de exibição nem o número do projeto. |
+| `EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET` | `storageBucket` | Copie o nome exato do bucket, sem `gs://`. O sufixo pode variar; não monte o valor manualmente. |
+| `EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID` | `messagingSenderId` | Copie o identificador numérico como texto. Este projeto não utiliza notificações push. |
+| `EXPO_PUBLIC_FIREBASE_APP_ID` | `appId` | Copie o ID do aplicativo Web, identificado por `:web:`. Não use `measurementId`, pacote Android ou identificador iOS. |
+
+Todos os valores devem vir da configuração do **mesmo aplicativo Web no mesmo projeto**. Este código usa o Firebase JS SDK também no celular: não precisa de `google-services.json`, `GoogleService-Info.plist` nem JSON de conta de serviço para preencher esses seis campos. Consulte os [campos da configuração Web](https://firebase.google.com/docs/web/learn-more#config-object).
+
+Se preferir consultar pela CLI, substitua os dois identificadores pelos seus valores:
+
+```sh
+npx -y firebase-tools@latest login
+npx -y firebase-tools@latest apps:list WEB --project SEU_PROJECT_ID
+npx -y firebase-tools@latest apps:sdkconfig WEB APP_ID_WEB --project SEU_PROJECT_ID
+```
+
+O segundo comando lista os aplicativos Web; use o App ID correspondente no terceiro. A saída contém a configuração para fazer o mesmo mapeamento da tabela.
+
+No `.env`, escreva uma variável por linha, no formato `NOME=valor`, copiando apenas o valor do campo, sem a sintaxe JavaScript do objeto e sem vírgula no final. No Firebase real, `apiKey`, `authDomain`, `projectId` e `appId` são exigidos pela inicialização atual. O bucket é utilizado nos anexos legados do Storage; fotos e notas novas seguem o fluxo descrito neste guia.
+
+A chave da configuração Firebase identifica o projeto e não concede acesso administrativo. A autorização dos dados depende da autenticação e das regras; veja a [explicação oficial sobre chaves Firebase](https://firebase.google.com/docs/projects/api-keys#general-info).
+
+#### ImgBB: obter a chave de upload
+
+1. Acesse o [ImgBB](https://imgbb.com/), crie sua conta se necessário e faça login.
+2. Com a conta conectada, abra a [página da API](https://api.imgbb.com/) e obtenha a **API key** disponibilizada para sua conta.
+3. Copie a chave para `EXPO_PUBLIC_IMGBB_API_KEY` no seu `.env`. Use somente a chave, sem endereço de imagem, link de exclusão ou trecho de uma requisição de exemplo.
+
+Essa chave é necessária para enviar fotos, inclusive quando o Firebase é emulado. Ela é enviada no campo `key` da API. Se não for testar fotos, pode deixar a variável vazia. Como tem prefixo `EXPO_PUBLIC_`, ela integra o aplicativo distribuído e não deve ser tratada como segredo de servidor.
+
+#### Valores escolhidos localmente
+
+Estas variáveis não são obtidas nos sites dos serviços:
+
+| Variável | Como definir |
+| --- | --- |
+| `EXPO_PUBLIC_USE_EMULATORS` | Escreva `true` para os emuladores locais ou `false` para o Firebase real. Use esses valores literais, sem substituir por `sim`, `1` ou `yes`. |
+| `EXPO_PUBLIC_EMULATOR_HOST` | Use `127.0.0.1` no navegador/simulador iOS e no Android físico por USB com `adb reverse`; no emulador do Android Studio, use `10.0.2.2`. Informe somente o endereço, sem protocolo, porta ou barra. Só é utilizado no modo emulado; consulte as instruções de conexão mais abaixo. |
+| `ADMIN_PASSWORD` | Escolha sua própria senha para o administrador de demonstração, com pelo menos 8 caracteres, letras e números. No seu `.env`, descomente a linha `# ADMIN_PASSWORD=` e preencha o valor. Não é uma chave fornecida pelo Firebase. |
+
+`ADMIN_PASSWORD` é lida somente pelo script `seed-admin.mjs`, que pode criar ou redefinir a senha da conta informada. Ela não concede privilégios sozinha e não deve receber o prefixo `EXPO_PUBLIC_`. Se usar `#` ou espaços na senha, envolva o valor em aspas duplas no `.env`. O procedimento para conceder acesso administrativo em um projeto real está na opção B.
+
+Depois de alterar projeto, modo ou host, pare o Metro e execute `npx expo start --clear`; recarregue completamente o aplicativo e faça login novamente. Deixe o `.env.example` sem credenciais e mantenha o `.env` fora do Git.
+
 ## 2. Opção A: testar localmente, sem projeto Firebase real
 
 O aplicativo usa o projeto fictício `demo-sgo`, sem recursos de produção. No `.env`, mantenha:
@@ -202,7 +261,7 @@ Nos comandos abaixo, substitua `SEU_PROJECT_ID` pelo ID do seu projeto e `UID_DA
 2. Registre um aplicativo **Web** para obter a configuração usada pelo Firebase JS SDK, inclusive no Android/iOS deste projeto.
 3. Habilite **Authentication → E-mail/senha**.
 4. Crie o **Cloud Firestore**, banco `(default)`, edição Standard, compatível com o código e as regras existentes.
-5. Copie os dados públicos da configuração Web para os campos correspondentes do seu `.env` e defina `EXPO_PUBLIC_USE_EMULATORS=false`.
+5. Copie os dados públicos da configuração Web para os campos correspondentes do seu `.env`, seguindo [como preencher o arquivo de ambiente](#como-preencher-o-arquivo-de-ambiente), e defina `EXPO_PUBLIC_USE_EMULATORS=false`.
 6. Publique as regras e os índices antes de cadastrar dados pelo aplicativo:
 
 ```sh
