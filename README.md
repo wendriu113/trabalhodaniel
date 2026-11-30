@@ -1,500 +1,334 @@
 # SGO · Oficina
 
-Expo SDK 57, React Native, React, TypeScript, Firebase Authentication, Firestore
-e ImgBB para fotos. O fluxo principal usa o plano Spark sem Cloud Functions.
-Notas fiscais novas ficam privadas no Firestore; fotos e notas aparecem ao
-cliente da própria ordem. O leitor Storage preserva os anexos antigos, sujeito
-à disponibilidade do bucket e aos requisitos de plano do serviço.
+Aplicativo de gestão de oficina desenvolvido com Expo, React Native, TypeScript e Firebase. Centraliza clientes, veículos, ordens de serviço, andamento dos reparos, pagamentos e anexos. O cliente acompanha os próprios atendimentos pelo aplicativo.
 
-## Projeto Firebase e adaptação Spark — 21/11/2026
+Este guia usa nomes e endereços fictícios. Cada pessoa configura o próprio ambiente, sem depender do computador nem das contas do autor.
 
-O aplicativo usa o projeto existente **`ddm1-ceddf`**. O app Firebase **WEB**
-`SGO Oficina (Expo)` foi registrado com o App ID
-`1:712200203547:web:cba48a7ebbe7d1462637be`, compatível com o Firebase JS SDK já
-usado no Expo. A configuração local `.env` foi preenchida e `.firebaserc` aponta
-para esse projeto. O arquivo anterior foi preservado em
-`.cache/firebase-setup/env.before-ddm1-ceddf`, fora do controle de versão.
+## Funcionalidades
 
-Na configuração de 20/11/2026, Authentication com e-mail/senha foi habilitado e o Firestore `(default)` foi
-criado em `southamerica-east1`, na edição Standard para preservar a integração
-existente. A publicação de `auth,firestore:rules` terminou com sucesso; os índices
-não foram alterados. Uma tentativa pelo SDK com conta aleatória inexistente
-retornou `auth/invalid-credential`, confirmando o provedor ativo. Uma leitura
-anônima do Firestore foi recusada com `permission-denied`, como esperado. Essas
-verificações não criaram usuários ou documentos.
+- Cadastro, login e logout com Firebase Authentication.
+- Cadastro, consulta, edição e exclusão de clientes, veículos e ordens.
+- Busca e seleção de cliente/veículo por nome, modelo ou placa.
+- Histórico das etapas do reparo, orçamento, pagamentos e saldo.
+- Registro de receitas e despesas, com filtro por período.
+- Envio de fotos pelo ImgBB e inclusão de notas fiscais.
+- Portal do cliente com acesso restrito aos atendimentos vinculados.
+- Vários e-mails autorizados por cliente, com inclusão e remoção de acessos.
+- Confirmações em Modal e seleção de datas com DateTimePicker.
 
-Na adaptação para Spark de 21/11/2026, clientes e veículos passaram a ser salvos
-pelo SDK do Firestore, com autorização e validação pelas Security Rules.
-O cliente cria sua própria conta com e-mail/senha; o responsável da oficina
-confere a identidade e vincula o UID ao cadastro. O app não chama Cloud Functions,
-e `functions/` permanece como código legado fora de `firebase.json` e dos
-emuladores usados pelos testes.
+Clientes e ordens usam **exclusão lógica**: deixam as listas ativas, preservando o histórico e o financeiro. Veículos sem atendimentos ou vínculos antigos podem ser excluídos fisicamente. Remover um acesso não apaga a conta no Authentication.
 
-O primeiro administrador e sua custom claim precisam de provisionamento em
-ambiente confiável. Lint, TypeScript, testes locais e verificações de navegador
-passaram; os detalhes estão em [`docs/VALIDACAO.md`](docs/VALIDACAO.md).
-O backup remoto está salvo em `.cache/firestore-rules-before-spark.rules`.
-Na etapa anterior, as regras foram publicadas em `ddm1-ceddf` em 21/11/2026, às 14:15 BRT,
-somente com `firestore:rules`, sem alterar plano, Functions, Storage ou índices;
-a fonte remota foi conferida com a versão daquela etapa. Leituras anônimas continuaram
-recusadas com HTTP 403. O fluxo completo no
-Firebase real e a execução no aparelho continuam pendentes. Indicar um bucket
-no `.env` não comprova disponibilidade do Storage. As regras deste protótipo
-exigem revisão antes de distribuição ampla em produção.
+## Tecnologias e arquitetura
 
-A liberação de anexos ao cliente amplia as regras de leitura de arquivos da
-própria OS. O estado dos testes e da publicação dessa alteração está em
-`docs/VALIDACAO.md`; os resultados anteriores não validam automaticamente o fluxo novo.
+| Tecnologia | Uso |
+| --- | --- |
+| Expo SDK 57 e React Native 0.86 | Aplicativo Android/iOS e versão web |
+| React 19 e TypeScript | Interface, tipagem e regras de negócio |
+| React Navigation | Navegação por abas e pilhas de telas |
+| Firebase Authentication | Contas, sessão e identificação do usuário |
+| Cloud Firestore | Cadastros, ordens, histórico e financeiro |
+| ImgBB | Hospedagem das fotos |
+| DateTimePicker | Calendário nativo; na web, campo de data do navegador |
 
-A troca de projeto não transfere contas, arquivos ou documentos de `ddm7-22ce5`,
-que permanecem no projeto original. Nenhuma migração entre projetos foi executada.
+A interface chama serviços TypeScript, que usam o Firebase JS SDK e a API do ImgBB. As regras do Firestore verificam as permissões no servidor. Informações internas da oficina ficam separadas dos documentos consultáveis pelo cliente.
 
-## Histórico do diagnóstico do erro ao salvar — projeto `ddm7-22ce5`
+O fluxo atual do aplicativo **não depende de Cloud Functions**. A pasta `functions/` mantém código legado e as dependências administrativas utilizadas por scripts e testes.
 
-O código original gravava em `users/{uid}/orders/{id}` e usava o UID da sessão.
-Os campos enviados correspondiam às regras locais. Antes das alterações, os seis
-testes originais passaram nos emuladores, inclusive criação de OS. Portanto,
-**não foi possível reproduzir a falha de criação no ambiente local**.
+## Compatibilidade
 
-Na investigação anterior, o `.env` apontava para `ddm7-22ce5` e a CLI não possuía
-conta Google autorizada. Não foi possível consultar as regras publicadas, o usuário que falhou ou os logs
-da operação real. Não seria correto afirmar que a causa exata em produção foi
-confirmada. O erro `permission-denied` confirma rejeição da autorização, mas
-sozinho não identifica a condição da regra que falhou.
+| Ambiente | Requisitos |
+| --- | --- |
+| Windows, macOS ou Linux | Node.js, npm e terminal |
+| Navegador | Navegador atualizado; execute a versão web |
+| Android físico | Expo Go compatível com o SDK 57 |
+| Emulador Android | Android Studio e dispositivo virtual configurado |
+| iPhone/iPad | Ambiente Expo compatível com o SDK 57; consulte as instruções atuais da Expo |
+| Simulador iOS | macOS com Xcode |
 
-Problemas confirmados no código anterior: qualquer usuário cadastrado entrava
-no painel da oficina, não existiam perfis, regras bloqueavam edição dos dados
-da OS e não havia separação entre conteúdo interno e conteúdo do cliente.
-O novo fluxo verifica sessão e autorização administrativa, valida os vínculos e
-salva as partes pública e interna atomicamente. Em desenvolvimento, o erro
-técnico é registrado no console; a interface apresenta uma mensagem compreensível.
+Pode abrir a pasta em VS Code, Cursor, Android Studio ou outro editor. Os comandos são os mesmos. O aplicativo precisa de um navegador ou ambiente Expo compatível: não abre dentro de qualquer aplicativo de celular.
 
-Para concluir o diagnóstico real: entrar com uma conta administrativa autorizada,
-confirmar o projeto no console Firebase, comparar as regras publicadas com este
-repositório, executar a gravação e verificar o código/stack no console de
-desenvolvimento. Não alterar regras para permitir acesso público.
+Há validação prática da versão web e do Android. Existe configuração iOS, mas este guia não afirma que todos os aparelhos iOS foram testados. Escolha a versão correspondente ao SDK 57 na [página oficial do Expo Go](https://expo.dev/go).
 
-## Executar
+## 1. Preparar o computador
 
-Requisitos: Node 22.13+ para as ferramentas Expo. Os testes locais também
-funcionam com Node 24. Java 21 é necessário para os emuladores.
+Instale:
 
-```powershell
+- **Node.js 24.3 ou superior da linha 24**, com npm. A linha 22 também é compatível a partir da versão 22.13.
+- Git, se for clonar o repositório.
+- **JDK 21** para executar os emuladores Firebase, com Java no `PATH` e `JAVA_HOME` configurado.
+- Expo Go no celular, se for testar em dispositivo físico.
+
+As versões devem respeitar a [compatibilidade do SDK Expo](https://docs.expo.dev/versions/latest/). Java não é necessário para usar apenas a versão web/celular conectada a um Firebase real.
+
+Confira no terminal:
+
+```sh
+node --version
+npm --version
+java -version
+```
+
+Baixe o ZIP do código ou clone o repositório, substituindo `URL_DO_REPOSITORIO` pelo endereço correto:
+
+```sh
+git clone URL_DO_REPOSITORIO sgo-oficina
+cd sgo-oficina
 npm ci
-npm start
-# navegador
+npm ci --prefix functions
+```
+
+Se baixou o ZIP, abra o terminal na pasta que contém `package.json` e execute apenas os dois comandos `npm ci`. O segundo instala o Admin SDK para ferramentas locais, sem incorporá-lo ao aplicativo.
+
+Crie a configuração com este comando, compatível com PowerShell, macOS e Linux:
+
+```sh
+node -e "const fs=require('node:fs');fs.copyFileSync('.env.example','.env',fs.constants.COPYFILE_EXCL)"
+```
+
+Se aparecer `EEXIST`, o `.env` já existe: revise o arquivo existente. O comando evita sobrescrevê-lo.
+
+## 2. Opção A: testar localmente, sem projeto Firebase real
+
+O aplicativo usa o projeto fictício `demo-sgo`, sem recursos de produção. No `.env`, mantenha:
+
+```dotenv
+EXPO_PUBLIC_USE_EMULATORS=true
+EXPO_PUBLIC_EMULATOR_HOST=127.0.0.1
+```
+
+Não precisa preencher as variáveis `EXPO_PUBLIC_FIREBASE_*` nesse modo.
+
+### Terminal 1: iniciar os emuladores
+
+```sh
+npx -y firebase-tools@latest emulators:start --project demo-sgo --only auth,firestore,storage --export-on-exit=.firebase-data
+```
+
+Aguarde os serviços ficarem prontos. O painel fica em [localhost:4000](http://localhost:4000).
+
+| Serviço | Porta |
+| --- | --- |
+| Firestore | 8080 |
+| Authentication | 9099 |
+| Storage | 9199 |
+| Painel dos emuladores | 4000 |
+| Expo/Metro | 8081, normalmente |
+
+Encerre com `Ctrl+C` e aguarde a exportação. Nas próximas execuções, se `.firebase-data/firebase-export-metadata.json` existir, acrescente `--import=.firebase-data` para recuperar os dados. Sem importar, os emuladores iniciam sem os cadastros anteriores.
+
+Este guia usa a CLI atual e os três emuladores necessários. O atalho legado `npm run emulators` também inicia Functions e não é o fluxo indicado aqui.
+
+### Terminal 2: criar o administrador local
+
+No seu `.env`, acrescente `ADMIN_PASSWORD=` e preencha uma senha de teste criada por você, com pelo menos 8 caracteres, incluindo letras e números. Não envie esse arquivo ao Git.
+
+```sh
+npm run seed:admin -- demo-sgo administrador@example.test
+```
+
+O endereço é fictício e serve somente ao emulador. Entre com ele e com a senha definida. O script concede a custom claim `admin: true`; se a conta local já existir, também redefine a senha. Não use esse comando para cadastrar clientes.
+
+### Terminal 2: abrir a versão web
+
+```sh
 npm run web
 ```
 
-Nesta cópia, o `.env` já foi configurado para `ddm1-ceddf`. Em uma nova instalação,
-copie `.env.example` para `.env` e preencha a API key pública retornada pelo comando:
+Abra o endereço mostrado pelo Expo. Deixe os terminais do Expo e dos emuladores abertos.
 
-```powershell
-npx -y firebase-tools@latest apps:sdkconfig WEB 1:712200203547:web:cba48a7ebbe7d1462637be --project ddm1-ceddf
+Para uma primeira demonstração: cadastre um cliente, adicione um veículo, abra uma ordem, atualize uma etapa e registre um pagamento. O banco começa vazio; o comando de administrador não cria clientes nem ordens de exemplo.
+
+**Fotos continuam usando um serviço real:** mesmo no modo local, o ImgBB exige internet e chave própria. Sem a chave, as demais funções podem ser utilizadas, mas o envio de fotos não funciona.
+
+## 3. Executar no celular ou emulador
+
+### Android físico com Firebase local, por USB
+
+O `firebase.json` limita os emuladores a `127.0.0.1`. Mudar apenas o host para o IP da rede não permite o acesso pelo Wi-Fi.
+
+1. Instale o Android SDK Platform-Tools e disponibilize `adb` no terminal.
+2. Ative a depuração USB no Android, conecte o cabo e autorize o computador.
+3. Confira o aparelho e encaminhe as portas:
+
+```sh
+adb devices
+adb reverse tcp:8080 tcp:8080
+adb reverse tcp:9099 tcp:9099
+adb reverse tcp:9199 tcp:9199
+adb reverse tcp:8081 tcp:8081
 ```
 
-Não use credenciais administrativas nesses campos. Depois de mudar variáveis,
-reinicie com `npx expo start --clear`.
+Mantenha o host do `.env` em `127.0.0.1`, deixe os emuladores ligados e execute:
 
-### Compatibilidade do Expo e Metro
-
-O projeto usa Expo SDK 57, React Native 0.86.3 e Firebase 12. O erro
-`ERR_PACKAGE_PATH_NOT_EXPORTED` com `metro/src/lib/TerminalReporter` foi
-reproduzido quando Expo 52 estava instalado junto aos módulos da linha 57.
-As versões foram alinhadas em `package.json` e `package-lock.json`.
-
-Use `npm ci` para reproduzir a instalação do lock e `npx expo install --check`
-para conferir a compatibilidade antes de iniciar com `npx expo start --clear`.
-
-## Firebase real e primeiro administrador
-
-1. Authentication com e-mail/senha e Firestore `(default)` já foram configurados
-   em `ddm1-ceddf`, conforme o estado acima.
-2. Confira e publique as regras do fluxo Spark, preservando antes uma cópia
-   das regras remotas. Clientes, veículos e vínculo de acesso não exigem
-   publicação de Functions nem mudança de plano.
-3. Crie a conta do responsável no console Authentication, ou use uma conta
-   existente cuja identidade tenha sido conferida. Copie o UID.
-4. Em uma estação confiável, configure Application Default Credentials com
-   permissões administrativas mínimas necessárias no projeto. Alternativamente,
-   `GOOGLE_APPLICATION_CREDENTIALS` aponta para uma credencial fora do repositório.
-   **Nunca use uma variável `EXPO_PUBLIC_*` para credenciais administrativas.**
-5. Execute a simulação, confira projeto/UID e depois aplique:
-
-```powershell
-node scripts/admin-access.mjs ddm1-ceddf UID_DO_RESPONSAVEL
-node scripts/admin-access.mjs ddm1-ceddf UID_DO_RESPONSAVEL --apply
+```sh
+npx expo start --localhost --clear
 ```
 
-O script preserva claims existentes e adiciona `admin: true`. Ter `role: admin`
-em um documento não concede privilégios. Não há autocadastro administrativo no
-aplicativo. Depois da autorização, saia e entre novamente.
+Abra no Expo Go o endereço `exp://127.0.0.1:8081`. Se o Metro escolher outra porta, ajuste o endereço e o respectivo `adb reverse`.
 
-Revise as regras existentes se este Firebase também servir outros aplicativos.
-Antes da publicação, obtenha a versão **remota** ativa pelo Console Firebase ou
-pela API Firebase Rules e salve o conteúdo em um arquivo privado, por exemplo
-`.cache/firestore-rules-before-spark.rules`. Registre o projeto, a data e a
-release correspondente; uma cópia do arquivo local não substitui esse backup.
-Publique explicitamente com uma conta Google autorizada:
+### Emulador do Android Studio
 
-```powershell
+Depois de criar o administrador local pelo computador, altere no `.env`:
+
+```dotenv
+EXPO_PUBLIC_EMULATOR_HOST=10.0.2.2
+```
+
+Ligue o dispositivo virtual e execute:
+
+```sh
+npm run android
+```
+
+O endereço `10.0.2.2` permite ao emulador Android alcançar o computador. Para executar novamente o script de administrador no computador, volte o host para `127.0.0.1` antes de usá-lo.
+
+### Celular pela rede com Firebase real
+
+Configure a opção B abaixo. Conecte computador e celular à mesma rede e execute:
+
+```sh
+npm start
+```
+
+Abra o endereço/QR code no Expo Go compatível. Consulte as [instruções oficiais de execução](https://docs.expo.dev/get-started/start-developing/) para os detalhes de cada plataforma, inclusive autenticação do Expo Go no iOS.
+
+No macOS com Xcode e simulador iOS configurados, use `npm run ios`. O simulador pode acessar os emuladores locais em `127.0.0.1`. No iPhone físico, a configuração local de rede precisa de ajustes adicionais; o caminho documentado para celular pela rede utiliza Firebase real.
+
+## 4. Opção B: configurar seu próprio Firebase
+
+Nos comandos abaixo, substitua `SEU_PROJECT_ID` pelo ID do seu projeto e `UID_DA_CONTA` pelo usuário correto.
+
+1. No [Firebase Console](https://console.firebase.google.com/), crie ou selecione um projeto sob sua responsabilidade.
+2. Registre um aplicativo **Web** para obter a configuração usada pelo Firebase JS SDK, inclusive no Android/iOS deste projeto.
+3. Habilite **Authentication → E-mail/senha**.
+4. Crie o **Cloud Firestore**, banco `(default)`, edição Standard, compatível com o código e as regras existentes.
+5. Copie os dados públicos da configuração Web para os campos correspondentes do seu `.env` e defina `EXPO_PUBLIC_USE_EMULATORS=false`.
+6. Publique as regras e os índices antes de cadastrar dados pelo aplicativo:
+
+```sh
 npx -y firebase-tools@latest login
-npx -y firebase-tools@latest deploy --project ddm1-ceddf --only firestore:rules
+npx -y firebase-tools@latest deploy --project SEU_PROJECT_ID --only firestore:rules,firestore:indexes
 ```
 
-Se for necessário desfazer a publicação, preserve também a versão Spark local,
-copie o arquivo de backup remoto para `firestore.rules` e repita o comando de
-publicação de regras. Depois restaure o arquivo local de trabalho. Esse rollback
-restaura somente regras, não apaga documentos; confirme a segurança da versão a
-restaurar e não use regras antigas de outro projeto que abriam acesso indevido.
-Auth e índices só precisam de publicação separada quando forem alterados.
+Informe sempre `--project` nos comandos de nuvem: o alias existente em `.firebaserc` pode pertencer a outro ambiente. Não é necessário fazer deploy no modo local.
 
-A validação e o estado da publicação desta execução constam em
-`docs/VALIDACAO.md`; os passos acima não afirmam que já foram executados.
+Fotos novas usam ImgBB; notas novas usam Firestore. Cloud Storage é mantido para anexos legados. Se precisar deles, configure seu próprio bucket, preencha `EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET` e publique também as regras de Storage. A disponibilidade e os requisitos de cobrança desse serviço dependem do projeto.
 
-## Pagamentos de ordens antigas
+### Autorizar o primeiro administrador no Firebase real
 
-Ao registrar um pagamento, uma ordem sem `totalCents` recebe o total calculado
-da mão de obra e dos materiais já salvos em `serviceOrderInternal`. O valor
-anterior de `paidCents` é preservado; em registros antigos sem esse campo, começa
-em zero. Total, valor pago e receita são salvos na mesma transação. Repetir o
-mesmo envio não duplica a receita. Orçamentos inválidos exigem revisão antes da
-gravação; as regras e permissões administrativas permanecem aplicadas.
+1. Crie a conta pelo cadastro do aplicativo ou pelo Authentication e obtenha seu UID.
+2. Em um computador confiável, configure as [credenciais do Admin SDK](https://firebase.google.com/docs/admin/setup#initialize_the_sdk_in_non-google_environments), por Application Default Credentials, com as permissões necessárias. Para usar sua conta Google, instale a Google Cloud CLI e siga a [configuração local de ADC](https://cloud.google.com/docs/authentication/set-up-adc-local-dev-environment), executando `gcloud auth application-default login`. O login da Firebase CLI, sozinho, não configura essas credenciais.
+3. Use um terminal sem variáveis `FIREBASE_AUTH_EMULATOR_HOST`/`FIRESTORE_EMULATOR_HOST` de testes. Confira a simulação:
 
-## Exclusão administrativa de ordens
+```sh
+node scripts/admin-access.mjs SEU_PROJECT_ID UID_DA_CONTA
+```
 
-Nos detalhes da OS, **Excluir ordem** abre a confirmação com **Cancelar** e
-**Confirmar exclusão**. Somente contas com a custom claim `admin: true` podem
-excluir. O serviço confere a sessão e marca `serviceOrders/{id}` com
-`deletedAt`, `deletedBy` e `updatedAt` na mesma transação. A ordem sai das listas
-administrativas e do portal do cliente, e o painel retorna à lista após a
-confirmação do Firestore. Repetir a exclusão não altera a marca original.
+Depois de conferir a conta e o projeto exibidos, aplique:
 
-Essa exclusão lógica também permite retirar ordens com pagamentos, fotos, notas
-ou cópia de um original legado. Os documentos públicos e internos, atualizações,
-anexos e originais permanecem no banco; pagamentos registrados continuam no
-financeiro. A ordem excluída não aceita edição, andamento, pagamentos ou anexos
-novos. Ordens existentes somente no formato legado continuam sob o procedimento
-administrativo de migração.
+```sh
+node scripts/admin-access.mjs SEU_PROJECT_ID UID_DA_CONTA --apply
+```
 
-Para demonstrar o CRUD, use dados fictícios e confira que a ordem desaparece da
-lista e do portal sem alterar os lançamentos financeiros já registrados.
-O estado dos testes e da publicação das regras consta em `docs/VALIDACAO.md`.
+Saia e entre novamente no aplicativo para renovar o token. O painel exige a [custom claim `admin: true`](https://firebase.google.com/docs/auth/admin/custom-claims); editar um campo `role` no Firestore não concede essa autorização.
 
-## Exclusão administrativa de clientes e veículos
+Credenciais administrativas ficam somente no ambiente confiável, fora do repositório e do aplicativo.
 
-Na aba **Clientes**, abra o cadastro. **Excluir cliente** solicita confirmação e
-marca `customers/{id}` com `deletedAt`, `deletedBy` e `updatedAt`. O cliente, seus
-veículos e suas ordens deixam as listas ativas, inclusive quando há conta
-vinculada ou atendimentos anteriores. Os perfis relacionados recebem
-`customerDeletedAt` na mesma transação, suspendendo o acesso ao portal. Contas
-do Authentication, UIDs, solicitações de acesso, veículos, ordens, anexos,
-histórico e lançamentos financeiros são preservados. O cadastro excluído não
-aceita novas ordens, veículos ou vinculação de conta.
+## 5. Configurar imagens e anexos
 
-As contas liberadas pela exclusão podem ser selecionadas pelo administrador em
-outro cadastro ativo. Elas mantêm o mesmo e-mail, UID e senha. Os atendimentos,
-anexos e lançamentos do cliente excluído permanecem associados à origem.
+Obtenha sua chave na [API do ImgBB](https://api.imgbb.com/) e preencha `EXPO_PUBLIC_IMGBB_API_KEY` no seu `.env`. Recarregue o aplicativo após alterar a configuração.
 
-A lixeira de cada veículo mantém a exclusão física segura de **Excluir veículo**,
-com placa e modelo na confirmação. Veículos com ordens atuais/antigas ou
-identificadores legados não são excluídos. Quando permitida, a remoção apaga
-`vehicles` e `customerVehicles` na mesma transação, preservando o cliente e sua
-conta no Authentication. **Cancelar** fecha os modais sem gravar; confirmar
-aguarda o Firestore. Somente contas com a custom claim administrativa podem
-realizar essas operações.
+Para enviar: abra uma ordem como administrador → **Adicionar anexo** → escolha o tipo → selecione o arquivo → informe a descrição e a data → **Salvar anexo**.
 
-A mudança de clientes e ordens é aditiva: documentos anteriores não são
-regravados em lote; recebem as marcas somente quando o administrador confirma a
-exclusão. Para reverter uma exclusão lógica, confira identidade e vínculos, faça
-backup e use um ambiente administrativo confiável para remover `deletedAt` e
-`deletedBy` das entidades e `customerDeletedAt` dos perfis ainda vinculados ao
-cadastro restaurado. Atualize
-`updatedAt` das entidades com `serverTimestamp`, sem mudar UIDs, titularidade ou
-lançamentos financeiros. Essa reversão não deve remover outras restrições das
-credenciais. Não há interface de restauração nem restauração automática.
-Consulte `docs/VALIDACAO.md` para testes e publicação das regras.
+| Tipo | Limite aplicado pelo aplicativo | Armazenamento |
+| --- | --- | --- |
+| Foto JPG/PNG | 5 MiB; descrição de 3 a 300 caracteres | ImgBB; URL e metadados no Firestore |
+| Nota PDF/JPG/PNG | 750 KiB; descrição de 3 a 300 caracteres | Conteúdo e metadados protegidos no Firestore |
 
-## Como cadastrar acesso de cliente
+Fotos do ImgBB podem ser acessadas por quem possuir o link. No fluxo atual, a chave de upload também integra o cliente: mantê-la no `.env` evita publicá-la no Git, mas não a torna secreta no aplicativo distribuído.
 
-1. O responsável entra com seu e-mail/senha e a custom claim `admin: true`.
-   Na aba **Clientes**, usa **Novo cliente** para salvar nome e telefone no
-   modal. A lista oferece busca por nome, telefone ou placa; tocar no cliente
-   abre seu cadastro. **Editar cliente** altera os dados e **Adicionar veículo**
-   abre o formulário de placa/modelo. O SDK mantém `customers`, `vehicles` e
-   `customerVehicles` sob as mesmas regras de autorização e consistência.
-2. O cliente toca em **Criar conta**, informa e-mail e uma senha de 8 a 128
-   caracteres, com letras e números, e confirma a senha. O cadastro cria apenas
-   a conta no Firebase Authentication, sem perfil ou permissão administrativa.
-3. Em **Acesso não liberado**, o app registra `accessRequests/{uid}` com e-mail
-   e data. O e-mail e o UID ficam selecionáveis para apresentar à oficina.
-4. Após conferir a identidade do titular, o administrador abre **Vincular acesso**
-   no cadastro do cliente, busca a conta pelo e-mail, seleciona-a e toca em
-   **Liberar acesso**. O UID é tratado internamente. A transação cria o perfil,
-   associa a conta ao cliente e marca a solicitação vinculada. O cliente passa
-   a consultar apenas seus veículos e informações públicas das ordens.
-5. Para autorizar outra pessoa no mesmo cliente, use **Adicionar acesso** e
-   repita a conferência e a seleção do e-mail. A seção **Acesso ao aplicativo**
-   lista todos os e-mails vinculados. Cada pessoa usa sua própria conta.
-6. Depois de excluir o cadastro anterior ou remover individualmente seu acesso,
-   selecione a mesma conta no novo cliente e confirme **Liberar acesso**.
-   A transação altera `customerId` no
-   perfil e `linkedCustomerId` na solicitação, remove as marcas de suspensão e
-   preserva UID, senha, datas e estado das credenciais. O acesso passa a seguir
-   o novo cadastro, mantendo o histórico do anterior na origem.
-7. Para retirar somente um e-mail, toque em **Remover** ao lado dele. O modal
-   identifica a conta e oferece **Cancelar** e **Confirmar remoção**. A conta
-   continua no Authentication, mas perde acesso aos veículos, ordens e anexos
-   daquele cliente. O cliente, seu histórico e os demais e-mails são preservados.
-   O perfil recebe `accessRevokedAt` e `accessRevokedBy`; `ownerUid` permanece
-   como referência histórica, sem mudar a titularidade dos registros.
-8. Para desfazer a remoção, use **Adicionar acesso** ou **Vincular acesso**,
-   confira a identidade e selecione novamente a conta. Ela pode voltar ao mesmo
-   cliente ou ser vinculada a outro cliente ativo, com a mesma senha.
+## 6. Cadastro, login e acesso dos clientes
 
-O UID identifica a conta; um e-mail apresentado na tela não comprova por si só
-a identidade do titular. O cadastro público não permite escolher `role`,
-`customerId` ou privilégios. Um cliente pode ter vários e-mails autorizados,
-enquanto cada conta permanece ligada a apenas um cliente ativo. A transferência
-administrativa exige que o cadastro de origem tenha sido excluído ou que o acesso
-daquela conta tenha sido removido explicitamente. Uma conta ainda autorizada em
-outro cliente ativo permanece protegida. As marcas de revogação são verificadas
-pelas regras do Firestore e do Storage, sem depender de esconder o e-mail na tela.
+1. O cliente usa **Criar conta** e cadastra e-mail e senha.
+2. O Authentication cria a conta; isso não concede acesso administrativo nem a um cadastro da oficina.
+3. A conta sem vínculo registra uma solicitação de acesso.
+4. O administrador confere a identidade, abre o cliente correspondente e usa **Vincular acesso** (ou **Adicionar acesso**, se já houver outra conta) para fazer a associação.
+5. O cliente passa a consultar seus veículos, ordens, histórico e anexos.
 
-O ícone de edição de cada veículo abre o modal com a placa bloqueada para edição
-e permite alterar o modelo. Placas são normalizadas para maiúsculas,
-sem espaços/traços, aceitando os formatos antigo e Mercosul. Troca de placa,
-titularidade e recuperação de conta exigem revisão administrativa dos vínculos.
+Um cliente pode ter mais de um e-mail autorizado; cada conta mantém um cliente ativo. Remover acesso preserva a conta para eventual vinculação autorizada posterior. Ambos os perfis têm confirmação ao sair da conta.
 
-A tela de login usa somente e-mail e senha; a opção de login por placa foi
-removida. Contas, perfis e vínculos antigos são preservados. Perfis com credencial
-inicial, ou sem confirmação explícita de liberação, recebem o aviso
-**Acesso antigo precisa de revisão**.
-O app não altera a senha nem remove esse bloqueio. O responsável deve conferir
-a identidade e revisar a recuperação/migração em ambiente confiável; não há
-desbloqueio ou reatribuição automática para uma conta nova.
+## 7. Organização do código
 
-Falhas das operações de clientes exibem operação, serviço Firestore, código,
-projeto e caminho afetado. O aviso pode ser selecionado e copiado. Senhas,
-CPF, tokens, argumentos e `details` não são expostos pelo formatador de erros.
+```text
+src/
+  components/   Componentes compartilhados, Modal, datas e anexos
+  config/       Firebase e persistência da autenticação
+  contexts/     Sessão, permissões e assinaturas de dados
+  navigation/   Rotas, abas e navegação
+  screens/      Telas administrativas, autenticação e portal do cliente
+  services/     Clientes, ordens, pagamentos e anexos
+  utils/        Validações, datas, valores e erros
+  theme.ts      Cores e estilos compartilhados
+  types.ts      Tipos do domínio
+scripts/        Administração, migração e ferramentas locais
+tests/          Testes unitários, de regras, integração e navegação web
+functions/      Código legado e dependências administrativas
+docs/           Material técnico e registros de validação
+```
 
-## Fotos e notas fiscais para o cliente
-
-As fotos do reparo (`kind: foto`) são enviadas por `POST` e `FormData` para a
-[API do ImgBB](https://api.imgbb.com/), em `src/services/imgbb.ts`. O aplicativo
-aceita JPG/PNG de até 5 MB e valida a URL HTTPS de `i.ibb.co` retornada pelo serviço.
-`src/services/attachments.ts` salva `imageUrl`, descrição, nome, tipo, tamanho e
-datas no Firestore. A lista mostra uma miniatura; **Abrir foto** exibe a imagem
-no modal. Somente administradores adicionam anexos. O cliente vinculado pode
-consultar os metadados e abrir os arquivos da própria OS; dados internos e
-financeiro continuam exclusivos da oficina.
-
-Configure `EXPO_PUBLIC_IMGBB_API_KEY` no `.env` ignorado pelo Git e reinicie com
-`npx expo start --clear`. O campo permanece vazio no `.env.example`; não copie a
-chave real para o código ou para a documentação. Variáveis `EXPO_PUBLIC_*` entram
-no bundle Expo: a chave de upload é acessível no aplicativo distribuído e não é
-uma credencial administrativa Firebase. Em produção, se a chave precisar ser
-mantida em segredo, o upload deverá passar por um backend confiável.
-
-Fotos no ImgBB ficam acessíveis a quem tiver o link, independentemente da sessão
-Firebase. Os metadados no Firestore continuam protegidos pelas regras.
-
-Notas fiscais novas (`kind: nota`) aceitam PDF, JPG e PNG de até **750 KiB
-(768.000 bytes)**. Elas não são enviadas ao ImgBB ou ao Storage: os metadados
-com `documentPath` e o conteúdo `Bytes` em `content/file` são gravados no
-Firestore no mesmo lote atômico. A leitura exige administrador ou cliente
-vinculado à OS. O limite reserva espaço dentro do documento Firestore de 1 MiB.
-
-No navegador, **Abrir nota** baixa o PDF com o nome do arquivo. No celular,
-`expo-file-system` prepara o arquivo no cache e `expo-sharing` abre as opções
-nativas de compartilhamento. O módulo segue o Expo SDK 57; o funcionamento em
-aparelho ainda precisa ser demonstrado. Notas em imagem abrem no modal.
-
-O formato é aditivo: anexos antigos conservam `storagePath` e seu leitor Storage;
-fotos novas usam `imageUrl`, e notas novas usam `documentPath`. Nenhum arquivo
-anterior foi movido ou apagado. O acesso ao Storage legado continua dependendo
-do bucket e do plano disponível, sem upgrade automático. Consulte os
-[requisitos oficiais do Storage](https://firebase.google.com/docs/storage/faqs-storage-changes-announced-sept-2024)
-e o estado da publicação das regras em `docs/VALIDACAO.md`.
-
-Para reverter esta alteração, preserve código/regras atuais e a cópia das regras
-**remotas** anterior à publicação. Republicar esse backup não apaga documentos
-novos; pode bloquear sua leitura. Coordene a versão do app e das regras: o app
-anterior não lê `documentPath`, então restaurá-lo sozinho deixa as notas novas
-sem abertura correta. Mantenha os três leitores durante a transição e confira
-cada formato antes de distribuir a versão revertida. Nada é revertido ou excluído
-automaticamente.
-
-O upload ImgBB e a gravação Firestore são operações separadas. O app verifica
-sessão, permissão administrativa, ordem e arquivo antes do envio, mas uma falha
-posterior do Firestore ainda pode deixar a foto hospedada sem vínculo com a OS.
-A API v1 documenta upload, mas não um endpoint REST de exclusão; o aplicativo
-não promete remoção automática nem atomicidade entre os serviços. `delete_url`
-não é gravado nos documentos de anexos.
-
-## Coleções e regras
-
-| Caminho | Conteúdo e acesso |
+| O que procurar | Arquivo |
 | --- | --- |
-| `users/{uid}` | Perfil de cliente, `customerId` e estado das credenciais; `customerDeletedAt` suspende o portal após exclusão do cliente, e `accessRevokedAt`/`accessRevokedBy` registram a remoção individual. Leitura própria/admin; admin cria o vínculo ou reassocia após exclusão da origem ou remoção explícita do acesso, sob validação das regras. Cliente não edita o perfil. |
-| `accessRequests/{uid}` | E-mail e data de criação imutáveis; `linkedCustomerId` acompanha o vínculo atual. Cliente cria/lê sua solicitação; admin vincula ou reassocia após exclusão da origem ou remoção explícita do acesso. A remoção individual preserva a solicitação. Sem senha ou CPF. |
-| `customers/{id}` | Nome, telefone, UID histórico do primeiro vínculo e datas; `deletedAt`/`deletedBy` registram exclusão lógica. Administradores gravam pelo SDK, sob validação das regras. Sem CPF. |
-| `vehicles/{plate}` | Modelo, `customerId` e vínculos preservados. Administradores gravam pelo SDK junto da projeção pública. |
-| `customerVehicles/{plate}` | Projeção somente com placa, modelo e `customerId`. Cliente vinculado pode ler. |
-| `serviceOrders/{id}` | Veículo, placa, vínculos, datas, status, observações públicas e histórico público; `deletedAt`/`deletedBy` retiram a OS das listas e do portal. Cliente vinculado lê; admin grava. |
-| `serviceOrderInternal/{id}` | Nome/telefone, descrição administrativa, orçamento e observações internas. Somente administradores. |
-| `serviceOrderUpdates/{id}` | Evento público imutável ligado à OS/cliente, autor e data. Cliente vinculado lê; admin cria. |
-| `users/{uid}/orders/{id}` | Ordens legadas preservadas, leitura administrativa até migração. |
-| `users/{uid}/orders/{id}/attachments` | Metadados: `imageUrl` para fotos, `documentPath` para notas novas e `storagePath` legado. Admin adiciona; cliente ativo lê apenas os anexos da própria OS no caminho do autor correto. |
-| `users/{uid}/orders/{id}/attachments/{attachmentId}/content/file` | Conteúdo privado `Bytes` de uma nota nova, gravado atomicamente com os metadados. Mesma autorização de leitura da OS; cliente não escreve. |
-| `users/{uid}/movements/{id}` | Financeiro legado mantido por conta administrativa. |
+| Cadastro, login e logout | [AuthContext.tsx](src/contexts/AuthContext.tsx) |
+| Configuração Firebase | [firebase.ts](src/config/firebase.ts) |
+| CRUD de clientes/veículos | [customers.ts](src/services/customers.ts) |
+| Ordens e pagamentos | [orders.ts](src/services/orders.ts) |
+| Integração de fotos | [imgbb.ts](src/services/imgbb.ts) e [attachments.ts](src/services/attachments.ts) |
+| Modal reutilizável | [ui.tsx](src/components/ui.tsx) |
+| Calendário nativo/web | [DateField.tsx](src/components/DateField.tsx) e [DateField.web.tsx](src/components/DateField.web.tsx) |
+| Autorização dos dados | [firestore.rules](firestore.rules) e [storage.rules](storage.rules) |
 
-`ownerUid` preserva o primeiro UID vinculado como referência histórica e não
-limita a quantidade de contas autorizadas. A regra compara o `customerId` do
-documento com o
-perfil **não editável pelo cliente**, vinculado ao UID autenticado. Isso atende
-também os perfis legados já liberados. Ordens abertas antes do vínculo
-podem ter `ownerUid` vazio e ficam corretamente associadas pelo `customerId`.
+## 8. Verificações e testes
 
-Clientes não escrevem ordens, status, perfis ou veículos. Visitantes não acessam
-dados. Campos desconhecidos não entram nos documentos públicos pela API cliente.
-Informações internas ficam fisicamente separadas: não dependem de esconder campos
-na tela. Rotas administrativas não são montadas na sessão de cliente. Fotos e
-notas da própria OS aparecem em consulta; financeiro e informações internas
-permanecem administrativos. A previsão de entrega pode
-ser nula, sem criar um prazo fictício.
+Na raiz do projeto:
 
-## Migração e recuperação
-
-Nenhuma ordem antiga é apagada. O painel administrativo continua exibindo ordens
-legadas e seus anexos, em modo de consulta até a associação segura.
-
-A adaptação Spark é aditiva: clientes, veículos, perfis, vínculos e arquivos
-existentes são preservados, sem migração em lote para os acessos adicionais ou
-para a remoção individual de acesso.
-Perfis antigos válidos mantêm seus campos e credenciais ao serem reassociados
-após a exclusão da origem ou a remoção explícita do acesso. Perfis administrativos
-e perfis de cliente com
-`mustChangePassword` verdadeiro ou ausente continuam exigindo revisão em
-ambiente confiável. Não marque `mustChangePassword: false` apenas para contornar
-uma falha de acesso.
-
-Antes de reatribuir uma conta, preserve um backup de `users/{uid}`,
-`accessRequests/{uid}` e dos metadados dos cadastros envolvidos. Para desfazer
-uma associação incorreta, suspenda o acesso, confira a identidade e os vínculos
-atuais e revise o backup em ambiente administrativo confiável, preservando
-alterações posteriores. Se a origem tiver sido excluída, uma reversão para ela
-deve manter o perfil suspenso. Não reabra o cadastro nem remova as restrições de
-credenciais automaticamente. Ordens, notas internas, anexos e lançamentos
-financeiros permanecem na origem e não são copiados para o novo cliente.
-
-Regras anteriores que não verificam `accessRevokedAt` podem reabrir o acesso de
-uma conta removida, mesmo se a marca continuar no perfil. Para reverter somente
-a interface, preserve as verificações de revogação nas regras Firestore e
-Storage; não republique uma versão anterior sem adaptá-las. Para desfazer uma
-remoção individual, prefira o fluxo completo de **Adicionar acesso** ou
-**Vincular acesso**, com identidade conferida, em vez de apagar marcas isoladas.
-
-Cadastre clientes e veículos e crie um mapeamento **revisado manualmente**:
-
-```json
-[{ "uid": "UID_ORIGINAL", "orderId": "ID_ORIGINAL", "customerId": "CLIENTE_CADASTRADO", "vehicleId": "ABC1D23" }]
-```
-
-```powershell
-node scripts/migrate-orders.mjs ddm1-ceddf mapping.json
-node scripts/migrate-orders.mjs ddm1-ceddf mapping.json --apply
-```
-
-O script valida placa/titularidade, recusa destinos existentes e IDs duplicados,
-grava backup privado em `.cache/migration-backups` **antes** de escrever e usa uma
-transação por ordem. Originais/anexos ficam intactos. Histórico antigo não era
-classificado como público: suas notas são preservadas em `internalNotes`, sem
-publicação automática. Status antigos e suas etapas continuam sendo exibidos.
-Históricos grandes não são truncados: o script interrompe para revisão.
-
-Essa migração trata ordens legadas dentro do projeto informado; ela não copia
-dados de outro projeto Firebase. Não execute um mapeamento de `ddm7-22ce5` em
-`ddm1-ceddf` supondo que as contas e documentos antigos já existam no destino.
-
-Se ocorrer falha no meio, as ordens já copiadas permanecem íntegras; retire do
-mapeamento somente os destinos conferidos e repita as pendentes. Não apague nada
-automaticamente. Recuperação: use o backup para conferir cada destino e os
-originais ainda existentes. Se precisar reverter uma associação incorreta, suspenda
-o acesso da conta afetada no Auth e revise o mapeamento com Admin SDK/console
-confiável e backup, preservando também as atualizações recebidas após a cópia.
-Não use regras originais sem perfis seguros para recuperar uma
-migração de dados. O rollback da publicação Spark é separado e usa a cópia
-remota conferida descrita acima.
-Antes de uma migração real, faça um backup privado dos documentos e, quando o
-serviço estiver disponível, dos arquivos Storage. Exportação gerenciada depende
-dos requisitos do projeto/plano e não é pré-requisito para usar o app no Spark.
-
-## Testar
-
-```powershell
+```sh
 npm run lint
 npm run typecheck
 npm test
-powershell -ExecutionPolicy Bypass -File scripts/run-local-checks.ps1
-powershell -ExecutionPolicy Bypass -File scripts/run-local-checks.ps1 -Backend
-powershell -ExecutionPolicy Bypass -File scripts/run-local-checks.ps1 -E2E
 ```
 
-Para preparar testes de integração e scripts administrativos em uma instalação
-nova, execute `npm ci --prefix functions`. Esse diretório fornece o Admin SDK
-somente às ferramentas locais; o app e os emuladores atuais não executam Functions.
+Para testar regras, com JDK 21 disponível e portas dos emuladores livres:
 
-Os scripts usam `demo-sgo`, nunca o Firebase real. No Windows, encontram o Java
-preparado em `.cache/java21`; se necessário, execute `scripts/setup-test-java.ps1`.
-O E2E gera o bundle Expo e usa Chrome instalado, com viewport móvel e desktop.
-Os emuladores precisam das portas 8080, 9099 e 9199 livres. Functions não é
-iniciado pelo fluxo atual de testes; a porta 5001 não é necessária.
-
-Na etapa anterior passaram 13 testes unitários, 17 testes de regras/backend/migração
-e 3 E2E em `demo-sgo`, sem Functions. ImgBB/API e CDN foram simulados no E2E.
-O smoke test Python/Playwright da skill `webapp-testing` passou em mobile/desktop
-no site local, sem escritas em produção. Capturas: `.cache/webapp-testing-live/spark-*.png`.
-O bundle Android Hermes foi gerado em `.cache/spark-android-dist`; isso não é
-execução em dispositivo. Fluxo real completo, teste nativo e vídeo permanecem
-pendentes. A validação de fotos/notas no portal é registrada separadamente em
-`docs/VALIDACAO.md`; os números anteriores não comprovam as novas permissões.
-
-Para usar manualmente os emuladores, defina `EXPO_PUBLIC_USE_EMULATORS=true`, execute
-`scripts/run-local-checks.ps1 -StartOnly` e, em outro terminal, `npm run web`.
-
-## Variáveis de ambiente
-
-No app: `EXPO_PUBLIC_FIREBASE_API_KEY`, `EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN`,
-`EXPO_PUBLIC_FIREBASE_PROJECT_ID`, `EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET`,
-`EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID`, `EXPO_PUBLIC_FIREBASE_APP_ID`,
-`EXPO_PUBLIC_USE_EMULATORS`, `EXPO_PUBLIC_EMULATOR_HOST` e
-`EXPO_PUBLIC_IMGBB_API_KEY`. Modelo: `.env.example`.
-No dispositivo físico, o host dos emuladores deve ser o IP do computador.
-Não existe segredo administrativo no bundle Expo. Os scripts de administração/migração usam
-ADC ou `GOOGLE_APPLICATION_CREDENTIALS` somente na estação confiável.
-
-## Graphify
-
-Ambiente Python isolado em `.cache/graphify-venv`. Mapa e relatório em
-`graphify-out/graph.html` e `graphify-out/GRAPH_REPORT.md`.
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/graphify.ps1 query "authentication"
-powershell -ExecutionPolicy Bypass -File scripts/graphify.ps1 update .
+```sh
+npm run test:rules
 ```
 
-Use `/graphify` para refazer também a análise semântica da documentação.
-`.graphifyignore` exclui segredos, dependências e arquivos gerados. O grafo é uma
-ajuda de navegação, não uma prova de segurança nem substituto dos testes.
+Para testar a navegação web completa, instale o Google Chrome e execute:
 
-## Arquivos principais alterados
+```sh
+npx -y firebase-tools@latest emulators:exec --project demo-sgo --only auth,firestore,storage "npm run test:e2e"
+```
 
-`AGENTS.md`, `README.md`, configuração Firebase/regras, `src/config/firebase.ts`,
-contextos de sessão/dados, tipos, serviços, login, clientes, painel do cliente,
-formulário/detalhes/lista de ordens, navegação, anexos e mensagens de erro.
-`functions/` é código legado preservado e não faz parte da configuração ativa.
-`RegisterScreen.tsx` oferece cadastro de cliente no Auth sem conceder acesso
-administrativo. Scripts administrativos/migração/Graphify e testes permanecem
-organizados separadamente. A execução e os limites dos testes devem ser
-conferidos em `docs/VALIDACAO.md`; documentos anteriores mantêm seu histórico.
+Pare os emuladores iniciados manualmente antes desses comandos para evitar conflito de portas. Os testes de integração usam `demo-sgo`; os E2E simulam o ImgBB, portanto não comprovam o envio real de imagens. Teste também em dispositivo físico antes de apresentar ou distribuir o aplicativo.
+
+## 9. Problemas comuns
+
+| Sintoma | O que conferir |
+| --- | --- |
+| `node`, `npm`, `java` ou `adb` não encontrado | Instalação e `PATH`; reabra o terminal depois de instalar |
+| Expo Go incompatível | Use a versão correspondente ao SDK 57 |
+| Módulo desconhecido após trocar dependências | Pare o Metro, execute `npm ci` e reinicie com `npx expo start --clear` |
+| Emuladores não iniciam | JDK 21, portas disponíveis e download inicial com internet |
+| Celular não alcança Firebase local | Confira USB/`adb reverse`; `127.0.0.1` no celular normalmente aponta ao próprio aparelho |
+| Tela sem acesso após cadastrar | É necessário vincular a conta ao cliente ou conceder a claim administrativa |
+| Permissão negada ao salvar | Confira sessão, projeto, vínculo, claim e regras publicadas; não libere o banco para contornar o erro |
+| Falha de foto no ImgBB | Chave, conexão com API/CDN, tipo/tamanho do arquivo e descrição válida |
+| Mudança no `.env` sem efeito | Recarregue completamente; ao trocar Firebase real/emulado, pare o Metro, limpe o cache e faça novo login |
+
+## 10. Compartilhar o projeto
+
+O [.env.example](.env.example) contém somente campos de configuração e valores locais fictícios. O `.gitignore` exclui `.env`, suas variantes, dependências, caches, exportações dos emuladores, capturas e vídeos gerados.
+
+Variáveis `EXPO_PUBLIC_*` são incorporadas ao aplicativo e podem ser lidas por quem o executa, conforme a [documentação de variáveis da Expo](https://docs.expo.dev/guides/environment-variables/). Nunca coloque senha administrativa, chave privada, JSON de conta de serviço ou token pessoal nessas variáveis.
+
+Compartilhe código e configuração de exemplo, usando dados fictícios nas demonstrações. Se uma credencial já tiver sido publicada, removê-la do README ou adicioná-la ao `.gitignore` não a remove do histórico: revogue/substitua a credencial e revise o histórico antes de tornar o repositório público.
